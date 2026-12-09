@@ -596,7 +596,7 @@ def copy_to_clipboard(text: str, output: Any) -> None:
     for cmd in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
         if shutil.which(cmd[0]) and not os.environ.get("SSH_CONNECTION"):
             try:
-                subprocess.run(cmd, input=text.encode(), timeout=2, check=True)
+                subprocess.run(cmd, input=text.encode(), timeout=2, check=True)  # posix-only
                 return
             except (OSError, subprocess.SubprocessError):
                 break
@@ -893,7 +893,7 @@ class InputArea:
 
         def run() -> int | None:
             try:
-                return subprocess.call(argv)
+                return subprocess.call(argv)  # console-parent: an editor started from the terminal keeps its console
             except OSError:
                 return None
             finally:

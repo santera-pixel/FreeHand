@@ -1031,7 +1031,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     git_bin = shutil.which("git")
     if git_bin:
         ver = subprocess.run([git_bin, "--version"], capture_output=True, stdin=subprocess.DEVNULL, text=True,
-                             timeout=5).stdout.strip()
+                             timeout=5, **osutil.hidden_run_kwargs()).stdout.strip()
         row(True, "git", ver)
     else:
         row(None, "git", "not found (/undo snapshots disabled)")
@@ -1150,7 +1150,8 @@ def cmd_gc(args: argparse.Namespace) -> int:
                     continue
             if not dry and shutil.which("git") and (repo / "HEAD").exists():
                 subprocess.run(["git", f"--git-dir={repo}", "gc", "--auto", "--quiet"],
-                               capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+                               capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
+                               **osutil.hidden_run_kwargs())
     # 5. Rotated web.log.*
     for old_log in sorted(home.glob("web.log.*")):
         remove(old_log, old_log.name)
@@ -1197,7 +1198,7 @@ def cmd_update(args: argparse.Namespace) -> int:
         print(f"Freehand was installed with {cmd[0]}, which is not on PATH. Run: {' '.join(cmd)}", file=sys.stderr)
         return 1
     print(f"Freehand {__version__}: {' '.join(cmd)}")
-    return subprocess.call(cmd)
+    return subprocess.call(cmd)  # console-parent: the shim itself runs in a terminal
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -924,7 +924,8 @@ def git_root(cwd: Path) -> Path | None:
         # stdin is closed off: a child that inherits the ACP stdin pipe can block there, and Windows cannot
         # interrupt a reader thread stuck on it even when timeout= elapses.
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
-                             stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=5)
+                             stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=5,
+                             **osutil.hidden_run_kwargs())
     except (OSError, subprocess.SubprocessError):
         return None
     return Path(out.stdout.strip()).resolve() if out.returncode == 0 and out.stdout.strip() else None

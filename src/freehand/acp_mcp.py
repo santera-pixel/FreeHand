@@ -189,7 +189,7 @@ class Slot:
                                else [sys.executable, "-m", "freehand.acp_mcp"])
                     self.proc = subprocess.Popen(command,
                                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                                                 stderr=subprocess.DEVNULL, **osutil.popen_group_kwargs())
                     proc, replies = self.proc, self.replies
                     proc.stdin.write((json.dumps({"name": self.name, "spec": self.spec}) + "\n").encode())
 

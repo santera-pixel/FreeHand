@@ -225,7 +225,7 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
             return
         # Paths are absolute, separate argv entries: spaces, quotes and shell syntax are just filename characters.
         result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, timeout=10)
+                                stderr=subprocess.DEVNULL, timeout=10, **osutil.hidden_run_kwargs())
         # explorer.exe /select,<path> exits 1 even on success.
         if result.returncode and not (sys.platform == "win32" and action == "reveal" and result.returncode == 1):
             raise ApiError(409, "The system could not open this file. Check that a suitable application is installed.")
@@ -692,7 +692,7 @@ class Hub:
             # -z: without it Git quotes and escapes a name with non-ASCII bytes, a quote, a backslash or a tab
             out = subprocess.run([*session.GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                                  cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8",
-                                 errors="replace", timeout=10)
+                                 errors="replace", timeout=10, **osutil.hidden_run_kwargs())
             names = [n for n in out.stdout.split("\0") if n] if out.returncode == 0 else None
         except (OSError, subprocess.TimeoutExpired):
             names = None

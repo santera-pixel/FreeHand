@@ -103,7 +103,7 @@ class Snapshots:
                 out = subprocess.run(
                     [*GIT, f"--git-dir={self.git_dir}", f"--work-tree={self.workdir}", *IDENTITY, *args],
                     cwd=self.workdir, capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S,
-                    stdin=subprocess.DEVNULL, env=env)
+                    stdin=subprocess.DEVNULL, env=env, **osutil.hidden_run_kwargs())
         except FileNotFoundError:
             raise SnapshotError("git is not installed") from None
         except subprocess.TimeoutExpired:
@@ -159,7 +159,7 @@ class Snapshots:
         try:
             out = subprocess.run([*GIT, "rev-parse", "--git-common-dir"], cwd=self.workdir, capture_output=True,
                                  stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                 timeout=TIMEOUT_S, env=env)
+                                 timeout=TIMEOUT_S, env=env, **osutil.hidden_run_kwargs())
         except (OSError, subprocess.SubprocessError):
             return
         common = out.stdout.strip() if out.returncode == 0 else ""
@@ -173,7 +173,7 @@ class Snapshots:
         try:
             return subprocess.run([*GIT, "rev-parse", "--verify", "-q", "HEAD"], cwd=self.workdir / path,
                                   capture_output=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT_S,
-                                  env=env).returncode == 0
+                                  env=env, **osutil.hidden_run_kwargs()).returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False
 
@@ -311,7 +311,7 @@ class Snapshots:
     def _blob(self, oid: str) -> bytes:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         out = subprocess.run([*GIT, f"--git-dir={self.git_dir}", "cat-file", "blob", oid], capture_output=True,
-                             stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, env=env)
+                             stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, env=env, **osutil.hidden_run_kwargs())
         if out.returncode != 0:
             raise SnapshotError(out.stderr.decode("utf-8", "replace").strip()[:500])
         return out.stdout
@@ -334,7 +334,7 @@ class Snapshots:
                 names.append(str(Path(tmp) / name))
             try:
                 out = subprocess.run([*GIT, "merge-file", "-p", *names], capture_output=True,
-                                     stdin=subprocess.DEVNULL, timeout=TIMEOUT_S)
+                                     stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, **osutil.hidden_run_kwargs())
             except (OSError, subprocess.SubprocessError):
                 return None
         return out.stdout if out.returncode == 0 else None

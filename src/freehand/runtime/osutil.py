@@ -303,6 +303,16 @@ def atomic_write_text(path: Path, text: str, *, private: bool = False, fsync: bo
 
 
 # ---- process groups & trees --------------------------------------------------------------------------------------- #
+def hidden_run_kwargs() -> dict[str, Any]:
+    """subprocess kwargs for a console program the windowed app starts: no console window flashes.
+
+    A GUI process holds no console, so Windows allocates one for every console child that does not ask it not to:
+    a black window titled after the program appears for as long as `git rev-parse` takes. CREATE_NO_WINDOW is
+    what suppresses that allocation; the child's pipes, cwd and exit code are unaffected.
+    """
+    return {"creationflags": subprocess.CREATE_NO_WINDOW} if IS_WINDOWS else {}
+
+
 def popen_group_kwargs(*, hide_window: bool = True) -> dict[str, Any]:
     """Popen kwargs placing a child in its own process group so Ctrl-C and tree termination are isolated."""
     if not IS_WINDOWS:

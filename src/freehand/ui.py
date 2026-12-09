@@ -2479,7 +2479,7 @@ class Interactive:
             argv[0] = osutil.resolve_executable(argv[0])
             path = self.dir / "transcript.json"
             before = path.read_bytes() if path.exists() else b""
-            subprocess.call(argv + [str(path)])
+            subprocess.call(argv + [str(path)])  # console-parent: an editor started from the terminal keeps its console
             if self.log is not None:              # the editor may have left the alternate screen
                 sys.stdout.write("\x1b[?1049h")
                 sys.stdout.flush()

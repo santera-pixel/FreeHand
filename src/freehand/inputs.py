@@ -59,7 +59,7 @@ def _image_file(raw: str, cwd: Path, *, shell_escaped: bool) -> Path | None:
         if sys.platform != "linux":
             return None
         try:
-            out = subprocess.run(["wslpath", "-a", "-u", raw], capture_output=True, text=True, timeout=2)
+            out = subprocess.run(["wslpath", "-a", "-u", raw], capture_output=True, text=True, timeout=2)  # posix-only
         except (OSError, subprocess.SubprocessError):
             return None
         translated = out.stdout.rstrip("\r\n")
@@ -96,7 +96,7 @@ class FileIndex:
             # NUL delimiters preserve names that Git otherwise quotes, including tabs, quotes and backslashes.
             out = subprocess.run([*GIT, "ls-files", "-z", "-co", "--exclude-standard"],
                                  cwd=self.root, capture_output=True, stdin=subprocess.DEVNULL, text=True,
-                                 encoding="utf-8", errors="replace", timeout=5)
+                                 encoding="utf-8", errors="replace", timeout=5, **osutil.hidden_run_kwargs())
             if out.returncode == 0:
                 return [f for f in out.stdout.split("\0") if f and not GENERATED.search(f)][:MAX_FILES]
         except (OSError, subprocess.SubprocessError):

@@ -103,7 +103,7 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
                 else:
                     done = subprocess.run(
                         spec["command"], shell=True, stdin=stdin, stdout=stdout, stderr=stderr,
-                        timeout=spec["timeout_s"], cwd=run_cwd,
+                        timeout=spec["timeout_s"], cwd=run_cwd, **osutil.hidden_run_kwargs(),
                     )
                     rc = done.returncode
                 reason = _hook_reason(stderr, stdout) if blocking and rc != 0 else ""

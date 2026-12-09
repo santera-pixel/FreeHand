@@ -81,7 +81,8 @@ def install_codex() -> dict[str, Any]:
         return {"ok": False, "detail": "npm was not found. Install Node.js first, then try again."}
     try:
         done = subprocess.run([npm, *CODEX_INSTALL.split()[1:]], capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=INSTALL_TIMEOUT_S, stdin=subprocess.DEVNULL)
+                              errors="replace", timeout=INSTALL_TIMEOUT_S, stdin=subprocess.DEVNULL,
+                              **osutil.hidden_run_kwargs())
     except subprocess.TimeoutExpired:
         return {"ok": False, "detail": "The installation did not finish in time."}
     except OSError as exc:

@@ -1,6 +1,7 @@
 """Native Windows support tests: OS primitives, PowerShell execution, ConPTY, quoting, paths and web helpers."""
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 import sys
@@ -375,3 +376,38 @@ console.log('WEB_PATH_HELPERS_OK');
     res = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
     assert res.returncode == 0, res.stderr
     assert "WEB_PATH_HELPERS_OK" in res.stdout
+
+def test_every_console_child_is_started_without_a_console_window():
+    """A desktop build holds no console, so a console child that does not ask for none makes one: a black window
+    flashes for the length of the command. Every subprocess call in the package must therefore carry creationflags,
+    or unpack one of the helpers that sets it. Calls to POSIX-only tools (they have no Windows console to flash) are
+    skipped by name, and a call marked `# posix-only` is skipped as well.
+    """
+    package = Path(session.__file__).resolve().parent
+    hiding = ("popen_group_kwargs", "detached_popen_kwargs", "hidden_run_kwargs")
+    posix_only = {"osascript", "sips", "xclip", "wl-paste", "wl-copy", "pbcopy"}
+    offenders = []
+    for path in sorted(package.rglob("*.py")):
+        code = path.read_text(encoding="utf-8")
+        lines = code.splitlines()
+        for node in ast.walk(ast.parse(code)):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            func = node.func
+            if func.attr not in ("run", "Popen", "call", "check_output", "check_call"):
+                continue
+            if not isinstance(func.value, ast.Name) or func.value.id != "subprocess":
+                continue
+            argv = node.args[0] if node.args else None
+            first = argv.elts[0] if isinstance(argv, ast.List) and argv.elts else None
+            if isinstance(first, ast.Constant) and first.value in posix_only:
+                continue
+            where = lines[node.lineno - 1:node.end_lineno]
+            if any(marker in line for line in where for marker in ("# posix-only", "# console-parent")):
+                continue
+            hidden = any(kw.arg == "creationflags"
+                         or (kw.arg is None and any(name in ast.unparse(kw.value) for name in hiding))
+                         for kw in node.keywords)
+            if not hidden:
+                offenders.append(f"{path.relative_to(package.parent)}:{node.lineno}: {lines[node.lineno - 1].strip()}")
+    assert not offenders, "a console child would flash a window:\n" + "\n".join(offenders)

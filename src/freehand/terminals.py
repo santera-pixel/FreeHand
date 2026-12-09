@@ -47,7 +47,7 @@ class Terminal:
             command = ([sys.executable, "__terminal__", shell] if getattr(sys, "frozen", False)
                        else [sys.executable, "-m", "freehand.terminal_child", shell])
             self.process = subprocess.Popen(command, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
-                                            start_new_session=True, env=env)
+                                            start_new_session=True, env=env)  # posix-only
         except BaseException:
             os.close(self.fd)
             raise
