@@ -91,6 +91,8 @@ def test_two_sessions_same_name_http_auth_and_session_ids_are_isolated(tmp_path,
                 assert seen[-1][1]["Mcp-Protocol-Version"] == "2025-03-26"
                 for path in directory.rglob("*"):
                     if path.is_file():
+                        if path.suffix == ".lock":
+                            continue  # Windows holds it with LockFileEx, which denies readers; it holds no text.
                         text = path.read_text()
                         assert secret1 not in text and secret2 not in text
             assert not session.settings_path().exists()
@@ -176,10 +178,26 @@ for line in sys.stdin:
     finally:
         b.close()
     assert proc.poll() is not None
-    for _ in range(50):
+    def alive(pid):
+        if os.name != "nt":
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            return True
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
         try:
-            os.kill(child, 0)
-        except ProcessLookupError:
+            code = ctypes.c_ulong()
+            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259
+        finally:
+            kernel32.CloseHandle(handle)
+
+    for _ in range(50):
+        if not alive(child):
             break
         time.sleep(.02)
     else:
@@ -248,7 +266,7 @@ def test_failed_broker_setup_releases_lease_and_private_socket(tmp_path, monkeyp
         return root
 
     def fail_marker(path, data):
-        if str(path).endswith(acp_mcp.MARKER):
+        if acp_mcp.Path(path).parts[-2:] == (".state", "acp-mcp.json"):
             raise OSError("disk write failed")
         original_write(path, data)
 

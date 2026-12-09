@@ -5,6 +5,7 @@ import json
 import os
 import runpy
 import shlex
+import shutil
 import sys
 from pathlib import Path
 
@@ -191,7 +192,9 @@ def test_install_ps1_builds_from_github_source_and_honors_override(tmp_path):
     env = {k: v for k, v in os.environ.items() if k.upper() != "FREEHAND_INSTALL_SPEC"}
     path_key = next((k for k in env if k.upper() == "PATH"), "PATH")
     env[path_key] = f"{fake};{env.get(path_key, '')}"
-    shell = osutil.find_shell()
+    # install.ps1 needs a PowerShell interpreter. find_shell() answers what runs model commands, which is bash when
+    # Git for Windows is installed, so ask for PowerShell the way the app does (inputs.py:220) instead.
+    shell = shutil.which("powershell.exe") or shutil.which("powershell") or osutil.find_shell()
     subprocess.run([shell, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
                    env=env, capture_output=True, text=True, encoding="utf-8", check=True)
     expected_default = "tool install --upgrade --python 3.12 git+https://github.com/microsoft/FreeHand"

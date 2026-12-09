@@ -299,6 +299,9 @@ def chrome_bundle(tmp_path, name='arm64'):
     resources = bundle / 'Contents/Resources'
     resources.mkdir()
     (resources / 'version').write_text('test version')
+    if not conftest.symlinks_available():
+        pytest.skip('a macOS bundle points Resources/current at version with a symlink, and Windows refuses to create '
+                    'one without Developer Mode')
     (resources / 'current').symlink_to('version')
     return binary
 

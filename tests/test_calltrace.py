@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from http.server import BaseHTTPRequestHandler
 
-from fakes import load_runtime, make_session, say, send_json, send_sse, stream_events
+from fakes import load_runtime, make_session, py_cmd, say, send_json, send_sse, stream_events
 from freehand.runtime import calltrace
 from test_runtime import serve
 
@@ -18,8 +18,6 @@ def reply(k, output):
 
 def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut(tmp_path):
     sent: list[bytes] = []
-    edit = ("python3 -c \"import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['items']=d['items'][:1]; "
-            "json.dump(d, open(p, 'w'))\" ")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -31,7 +29,14 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
             if k == 1:
                 return send_json(self, 503, {"error": {"message": "overloaded, try again"}})
             if k in (2, 3):                                    # look around, then cut the transcript to its first item
-                cmd = "echo hello" if k == 2 else edit + str(h / "transcript.json")
+                if k == 2:
+                    cmd = "echo hello"
+                else:
+                    # Cut the transcript as the model would, through the platform shell. A bare python3 is a POSIX
+                    # name that does not exist on Windows, so ask the test helper for a command that works here.
+                    target = str(h / "transcript.json")
+                    cmd = py_cmd(f"import json; p = {target!r}; d = json.load(open(p)); "
+                                 "d['items'] = d['items'][:1]; json.dump(d, open(p, 'w'))")
                 out = [{"type": "function_call", "id": f"fc{k}", "call_id": f"c{k}", "name": "bash",
                         "arguments": json.dumps({"command": cmd})}]
             else:

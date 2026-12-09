@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import pytest
 
+import conftest
 from freehand import control, server, session, workbench
 from browser_ui import click, review_screenshots
 from repl_driver import wait_until
@@ -90,6 +91,8 @@ def test_worktree_images_use_the_same_boundary(project, tmp_path):
 
 def test_unrelated_repositories_parent_paths_and_symlink_escapes_stay_blocked(project, tmp_path, launches):
     client, sid = project
+    if not conftest.symlinks_available():
+        pytest.skip("Windows cannot create a symlink without Developer Mode, so no escape link can exist")
     notes = add_worktree(client, tmp_path / "release")
     other = tmp_path / "unrelated"
     other.mkdir()
@@ -130,6 +133,8 @@ def test_stale_registration_does_not_authorize_replaced_directory(project, tmp_p
 
 def test_replaced_worktree_symlink_does_not_authorize_another_repository(project, tmp_path):
     client, sid = project
+    if not conftest.symlinks_available():
+        pytest.skip("Windows cannot create a symlink without Developer Mode, so no escape link can exist")
     notes = add_worktree(client, tmp_path / "release")
     target = tmp_path / "unrelated"
     notes.parents[1].rename(target)

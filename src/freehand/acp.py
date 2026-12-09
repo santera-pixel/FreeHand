@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from freehand import __version__, acp_mcp, control, mcp, session
+from freehand.runtime import osutil
 from freehand.runtime.agent import image_part
 
 MAX_BYTES = 16 * 1024 * 1024
@@ -409,7 +410,7 @@ class Stdio:
                     if time.monotonic() > deadline:
                         self.stopped.set()
                         break
-                    if select.select([], [fd], [], .1)[1]:
+                    if osutil.select_ready(write_fds=[fd], timeout=.1)[1]:
                         try:
                             data = data[os.write(fd, data):]
                         except BlockingIOError:
@@ -418,6 +419,20 @@ class Stdio:
             pass
         finally:
             self.stopped.set()                 # however the writer ends, no sender is left waiting for room
+
+
+def _read_chunks(fd: int, out: "queue.Queue[bytes]") -> None:
+    """Blocking stdin reader for platforms whose select() cannot watch a pipe (Windows). A final b"" means EOF."""
+    try:
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            out.put(chunk)
+    except OSError:
+        pass
+    finally:
+        out.put(b"")
 
 
 def run(overrides: dict[str, Any] | None = None) -> int:
@@ -432,10 +447,22 @@ def run(overrides: dict[str, Any] | None = None) -> int:
     signal.signal(signal.SIGTERM, stop)
     try:
         fd = sys.stdin.fileno()
+        # Windows select() raises WinError 10038 on a pipe, so a reader thread delivers the bytes there and the
+        # loop waits on its queue instead.
+        incoming: "queue.Queue[bytes]" = queue.Queue()
+        if osutil.IS_WINDOWS:
+            threading.Thread(target=_read_chunks, args=(fd, incoming), name="freehand-acp-stdin",
+                             daemon=True).start()
         while not wire.stopped.is_set():
-            if not select.select([fd], [], [], .1)[0]:
-                continue
-            chunk = os.read(fd, 65536)
+            if osutil.IS_WINDOWS:
+                try:
+                    chunk = incoming.get(timeout=.1)
+                except queue.Empty:
+                    continue
+            else:
+                if not select.select([fd], [], [], .1)[0]:
+                    continue
+                chunk = os.read(fd, 65536)
             if not chunk:
                 break
             buffer += chunk

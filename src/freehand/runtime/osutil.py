@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import select
 import shlex
 import shutil
 import signal
@@ -135,6 +136,27 @@ def enable_windows_console() -> None:
 
 
 # ---- paths -------------------------------------------------------------------------------------------------------- #
+def select_ready(
+    read_fds: Any = (),
+    write_fds: Any = (),
+    timeout: float | None = None,
+) -> tuple[list[int], list[int]]:
+    """Portable readiness probe.
+
+    POSIX asks select(). Windows select() only accepts sockets (a pipe raises WinError 10038), so writability is
+    reported optimistically and the caller retries the write on BlockingIOError; readability there comes from a
+    reader thread instead, never from this function.
+    """
+    if not IS_WINDOWS:
+        readable, writable, _ = select.select(list(read_fds), list(write_fds), [], timeout)
+        return list(readable), list(writable)
+    if write_fds and timeout:
+        # Yield only: writability is reported below whatever happens, so sleeping for the full timeout would
+        # throttle every message to .05 s (a 300-message replay took 15 s).
+        time.sleep(min(timeout, .001))
+    return [], list(write_fds)
+
+
 def norm_path_key(path: Path | str) -> str:
     """Canonical path string for equality and dict keys (case-normalized on Windows)."""
     resolved = str(Path(path).resolve())
@@ -364,28 +386,29 @@ def kill_process_tree(
             except OSError:
                 pass
         return
+    target_pid = proc.pid if proc is not None else pid
+    # taskkill must run first, while the parent is still alive: it walks the live process table, and the shell's
+    # children are not always in the Job Object. Git-bash (MSYS2) requests breakaway when it forks, so
+    # TerminateJobObject kills bash and leaves the command running - measured here: a python child of bash survived
+    # TerminateJobObject but died to taskkill /T given the same pid one line earlier.
+    if target_pid:
+        try:
+            subprocess.run(
+                ["taskkill", *(["/T"] if graceful else ["/F", "/T"]), "/PID", str(target_pid)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=5, creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
     if job:
         with _assigned_jobs_lock:
             assigned = int(job) in _assigned_jobs
         # Only trust TerminateJobObject when a process actually joined this job; an empty job succeeds as a no-op.
         if assigned:
             try:
-                if _kernel32.TerminateJobObject(job, 1):
-                    return
+                _kernel32.TerminateJobObject(job, 1)
             except OSError:
                 pass
-    target_pid = proc.pid if proc is not None else pid
-    if not target_pid:
-        return
-    # Fallback when the process could not join a Job Object (or has no job handle): terminate its whole tree.
-    try:
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(target_pid)],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=5, creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-    except (OSError, subprocess.SubprocessError):
-        pass
     if proc is not None:
         try:
             proc.kill()
@@ -401,10 +424,38 @@ def resolve_executable(program: str) -> str:
     return shutil.which(program) or program
 
 
+def find_bash() -> str | None:
+    """A real bash on Windows if one is installed: Git for Windows ships one, and the model writes bash."""
+    found = shutil.which("bash")
+    if found:
+        return found
+    for parent in (shutil.which("git"),):
+        if parent:
+            candidate = Path(parent).resolve().parent.parent / "bin" / "bash.exe"
+            if candidate.is_file():
+                return str(candidate)
+    for fixed in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe"):
+        if Path(fixed).is_file():
+            return fixed
+    return None
+
+
+def _is_bash(shell: str) -> bool:
+    return Path(shell).stem.lower() in ("bash", "sh")
+
+
+def shell_is_powershell() -> bool:
+    """True when commands run through PowerShell, which needs the `&` call operator for executables."""
+    return IS_WINDOWS and not _is_bash(find_shell())
+
+
 def find_shell() -> str:
-    """The shell Freehand runs commands in: bash/sh on POSIX, PowerShell (pwsh preferred) on Windows."""
+    """The shell Freehand runs commands in: bash/sh on POSIX; bash if Windows has one (the tool *is* bash), else PowerShell."""
     if not IS_WINDOWS:
         return shutil.which("bash") or shutil.which("sh") or "bash"
+    bash = find_bash()
+    if bash:
+        return bash
     for candidate in ("pwsh", "powershell.exe", "powershell"):
         found = shutil.which(candidate)
         if found:
@@ -433,7 +484,7 @@ _WIN_CMDLINE_UTF16_LIMIT = 30000  # Margin below Win32 CreateProcessW's 32,767 U
 def prepare_shell_command(cmd: str) -> tuple[list[str], Path | None]:
     """Return (argv, optional_temp_script) for executing *cmd* in the platform's shell."""
     shell = find_shell()
-    if not IS_WINDOWS:
+    if not IS_WINDOWS or _is_bash(shell):
         return [shell, "-lc", cmd], None
     script = _PS_PREFIX + cmd + _PS_SUFFIX
     argv = [shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script]
@@ -450,7 +501,7 @@ def prepare_shell_command(cmd: str) -> tuple[list[str], Path | None]:
 
 
 def quote_shell_arg(value: str) -> str:
-    if not IS_WINDOWS:
+    if not IS_WINDOWS or _is_bash(find_shell()):
         return shlex.quote(value)
     return "'" + value.replace("'", "''") + "'"
 

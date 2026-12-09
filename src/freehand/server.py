@@ -691,7 +691,8 @@ class Hub:
         try:
             # -z: without it Git quotes and escapes a name with non-ASCII bytes, a quote, a backslash or a tab
             out = subprocess.run([*session.GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                                 cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=10)
+                                 cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8",
+                                 errors="replace", timeout=10)
             names = [n for n in out.stdout.split("\0") if n] if out.returncode == 0 else None
         except (OSError, subprocess.TimeoutExpired):
             names = None

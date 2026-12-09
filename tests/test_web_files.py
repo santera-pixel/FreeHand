@@ -228,9 +228,16 @@ def test_invalid_missing_outside_and_symlink_paths_are_refused(client, launches)
     cwd = client.hub.cwd
     outside = (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "drivers" / "etc" / "hosts"
                if os.name == "nt" else Path("/etc/hosts"))
-    (cwd / "escape.pdf").symlink_to(outside)
-    invalid = ["missing.pdf", "escape.pdf", str(outside), "../../../../../../etc/hosts", "file://remote/etc/hosts",
+    invalid = ["missing.pdf", str(outside), "../../../../../../etc/hosts", "file://remote/etc/hosts",
                "//remote/etc/hosts", "https://example.com/a.pdf", "\x00a.pdf", "a%00.pdf", "file://[bad/a.pdf", ""]
+    try:
+        (cwd / "escape.pdf").symlink_to(outside)
+    except OSError:
+        # Windows refuses symlink creation without Developer Mode (SeCreateSymbolicLinkPrivilege),
+        # so the escaping link cannot be built there; the other escape attempts below still assert the guard.
+        pass
+    else:
+        invalid.append("escape.pdf")
     for path in invalid:
         query = quote(path, safe="")
         for route in ("file-info", "download"):

@@ -305,6 +305,10 @@ def fake_process(monkeypatch, script):
     real = subprocess.Popen
     seen = []
     def start(args, **kwargs):
+        # Only the adapter is ours. Patching copilot.subprocess edits the shared subprocess module, and on Windows
+        # the kill path spawns taskkill through it, so a kill would otherwise be mistaken for a spawn request.
+        if "freehand.copilot_bridge" not in args:
+            return real(args, **kwargs)
         seen.append(kwargs["env"])
         return real([sys.executable, "-u", "-c", script], **kwargs)
     monkeypatch.setattr(copilot.subprocess, "Popen", start)

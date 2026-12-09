@@ -218,12 +218,18 @@ def test_windows_win32_copy_sets_unicode_clipboard_with_owner_window():
             tui._win32_copy(previous)
 
 
+def _python_command(code: str) -> str:
+    """Run Python with `code` in whichever shell find_shell() picked: bash needs no call operator, PowerShell does."""
+    line = f"{osutil.quote_shell_arg(sys.executable)} -c {osutil.quote_shell_arg(code)}"
+    return f"& {line}" if osutil.shell_is_powershell() else line
+
+
 @pytest.mark.skipif(not osutil.IS_WINDOWS, reason="Native Windows PowerShell & Job Object tests")
 def test_windows_powershell_utf8_exit_codes_crlf_and_long_script(tmp_path, isolated_home):
     srv = FakeResponses([
-        [call("bash", 1, command='Write-Output "héllo 世界"')],
-        [call("bash", 2, command=f'& {osutil.quote_shell_arg(sys.executable)} -c "import sys; sys.exit(42)"')],
-        [call("bash", 3, command="Write-Output 'ok' # " + ("x" * 21000))],
+        [call("bash", 1, command=_python_command("print('héllo 世界')"))],
+        [call("bash", 2, command=_python_command("import sys; sys.exit(42)"))],
+        [call("bash", 3, command=_python_command("print('ok')") + " # " + ("x" * 21000))],
         [say("all done")],
     ])
     try:
@@ -243,15 +249,14 @@ def test_windows_powershell_utf8_exit_codes_crlf_and_long_script(tmp_path, isola
 @pytest.mark.skipif(not osutil.IS_WINDOWS, reason="Native Windows Job Object tree kill test")
 def test_windows_timeout_kills_descendant_process_tree(tmp_path, isolated_home):
     pid_file = tmp_path / "child.pid"
-    py = osutil.quote_shell_arg(sys.executable)
     child_code = (
         f"import os, subprocess, sys, time; "
         f"c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
-        f"open({str(pid_file)!r}, 'w').write(str(c.pid)); "
+        f"open({Path(pid_file).as_posix()!r}, 'w').write(str(c.pid)); "
         f"time.sleep(30)"
     )
     srv = FakeResponses([
-        [call("bash", 1, command=f"& {py} -c {osutil.quote_shell_arg(child_code)}", timeout_s=2)],
+        [call("bash", 1, command=_python_command(child_code), timeout_s=2)],
         [say("timed out cleanly")],
     ])
     try:
@@ -275,19 +280,24 @@ def test_windows_timeout_kills_descendant_process_tree(tmp_path, isolated_home):
 @pytest.mark.skipif(not osutil.IS_WINDOWS, reason="Native Windows ConPTY test")
 def test_windows_conpty_integrated_terminal_io_resize_interrupt_and_close(tmp_path):
     term = terminals.Terminal(tmp_path, "owner-1")
+    # The integrated terminal runs the shell find_shell() picks: Git bash when it exists, PowerShell otherwise.
+    posix_shell = osutil.find_shell().replace("\\", "/").rsplit("/", 1)[-1].lower().startswith(("bash", "sh"))
+    hello = "echo WIN_CONPTY_''HELLO\r" if posix_shell else "Write-Output ('WIN_CONPTY_' + 'HELLO')\r"
+    after = "echo WIN_CONPTY_''AFTER_CTRLC\r" if posix_shell else "Write-Output ('WIN_CONPTY_' + 'AFTER_CTRLC')\r"
+    sleep = "sleep 30\r" if posix_shell else "Start-Sleep -Seconds 30\r"
     try:
-        # Build markers dynamically so echoed input alone cannot satisfy the assertions.
-        term.write("Write-Output ('WIN_CONPTY_' + 'HELLO')\r")
+        # Build markers so echoed input alone cannot satisfy the assertions.
+        term.write(hello)
         end = time.time() + 12
         while time.time() < end and "WIN_CONPTY_HELLO" not in term.read()["output"]:
             time.sleep(0.05)
         assert "WIN_CONPTY_HELLO" in term.read()["output"]
         term.resize(36, 110)
-        term.write("Start-Sleep -Seconds 30\r")
+        term.write(sleep)
         time.sleep(0.4)
         term.write("\x03")
         time.sleep(0.2)
-        term.write("Write-Output ('WIN_CONPTY_' + 'AFTER_CTRLC')\r")
+        term.write(after)
         end = time.time() + 12
         while time.time() < end and "WIN_CONPTY_AFTER_CTRLC" not in term.read()["output"]:
             time.sleep(0.05)

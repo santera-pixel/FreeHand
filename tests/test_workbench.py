@@ -11,7 +11,8 @@ from urllib.parse import quote
 import pytest
 
 from freehand import session, workbench, workbench_state
-from freehand.runtime import auth
+import conftest
+from freehand.runtime import auth, osutil
 from freehand.snapshots import SnapshotError
 from repl_driver import wait_until
 from test_server import Client
@@ -72,10 +73,13 @@ def test_explorer_independent_of_replies_and_symlink_boundaries(client, tmp_path
     cwd = client.hub.controller(sid).cwd
     (cwd / "notes").mkdir()
     (cwd / "notes" / "report.csv").write_text('name,value\n"A,B","<script>"\n', encoding="utf-8")
-    (cwd / "outside").symlink_to(tmp_path)
+    links = conftest.symlinks_available()   # a link out of the root needs Developer Mode on Windows
+    if links:
+        (cwd / "outside").symlink_to(tmp_path)
     status, data = get(client, "files", sid)
     assert status == 200 and [f["name"] for f in data["items"]] == ["notes"]
-    assert get(client, "files", sid, path="outside")[0] == 403
+    if links:
+        assert get(client, "files", sid, path="outside")[0] == 403
     assert get(client, "files", sid, path="../")[0] == 403
     info = client.request(f"/api/sessions/{sid}/file-preview?path=notes/report.csv")[1]
     assert info["kind"] == "csv" and info["rows"][1] == ["A,B", "<script>"]
@@ -203,7 +207,9 @@ def test_terminal_interaction_interrupt_and_owner_isolation(client):
         return get(client, "terminals", sid, id=tid)[1]["items"][0]["output"]
     wait_until(lambda: "term-ready" in output(), what="interactive terminal output")
     assert post(client, "terminal", sid, action="resize", id=tid, rows=40, cols=110)[0] == 200
-    sleep_cmd = "Start-Sleep 30" if os.name == "nt" else "sleep 30"
+    # The Windows terminal is PowerShell only when no bash is installed (osutil.find_shell), so pick the command for
+    # the shell actually running: Start-Sleep would fail at once under Git bash and the interrupt would test nothing.
+    sleep_cmd = "Start-Sleep 30" if osutil.shell_is_powershell() else "sleep 30"
     post(client, "terminal", sid, action="input", id=tid, text=sleep_cmd + eol)
     time.sleep(0.4)
     assert post(client, "terminal", sid, action="input", id=tid, text="\x03")[0] == 200

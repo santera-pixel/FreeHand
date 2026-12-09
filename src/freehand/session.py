@@ -921,8 +921,10 @@ GIT = ("git", "-c", "core.fsmonitor=false")
 
 def git_root(cwd: Path) -> Path | None:
     try:
+        # stdin is closed off: a child that inherits the ACP stdin pipe can block there, and Windows cannot
+        # interrupt a reader thread stuck on it even when timeout= elapses.
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=5)
+                             stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     return Path(out.stdout.strip()).resolve() if out.returncode == 0 and out.stdout.strip() else None
@@ -1085,4 +1087,5 @@ def own_command() -> str:
     quoted = osutil.quote_shell_arg(sys.executable)
     if getattr(sys, "frozen", False):
         return quoted
-    return f"& {quoted} -m freehand" if osutil.IS_WINDOWS else f"{quoted} -m freehand"
+    # The "&" call operator is PowerShell syntax; Windows also runs Git's bash, where it means "background".
+    return f"& {quoted} -m freehand" if osutil.shell_is_powershell() else f"{quoted} -m freehand"

@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 import pytest
 
 from freehand import html_preview, server
+import conftest
 import test_web_files as files
 
 client = files.client
@@ -72,15 +73,20 @@ def test_assets_are_relative_bounded_and_do_not_serve_other_files(client, docume
         assert status == 200 and body == b'local resource'
     for name in ('private.txt', '.env', 'auth.json', 'outside.css'):
         (client.hub.cwd / name).write_text('must not be served')
-    (folder / 'secret.css').symlink_to(client.hub.cwd / 'outside.css')
-    (folder / 'assets' / 'nested').symlink_to(client.hub.cwd, target_is_directory=True)
+    links = conftest.symlinks_available()
+    if links:
+        (folder / 'secret.css').symlink_to(client.hub.cwd / 'outside.css')
+        (folder / 'assets' / 'nested').symlink_to(client.hub.cwd, target_is_directory=True)
     (folder / 'private.txt').write_text('must not be served')
     (folder / '.hidden.json').write_text('{}')
     (folder / '.hidden-dir').mkdir()
     (folder / '.hidden-dir' / 'data.json').write_text('{}')
-    for path in ('../outside.css', '%2e%2e/outside.css', '%2fetc/hosts', 'secret.css', 'private.txt',
-                 'assets/nested/outside.css', 'assets/%2e%2e/%2e%2e/auth.json', '%00.css', '..%5coutside.css',
-                 '', 'assets/', '/etc/hosts', 'missing.css', '.hidden.json', '.hidden-dir/data.json'):
+    escapes = ['../outside.css', '%2e%2e/outside.css', '%2fetc/hosts', 'private.txt',
+               'assets/%2e%2e/%2e%2e/auth.json', '%00.css', '..%5coutside.css',
+               '', 'assets/', '/etc/hosts', 'missing.css', '.hidden.json', '.hidden-dir/data.json']
+    if links:   # a link is the one escape route that needs the privilege to build the fixture
+        escapes += ['secret.css', 'assets/nested/outside.css']
+    for path in escapes:
         assert fetch(base + path)[0] == 404
     port_root = data['preview_url'].split('/', 3)[0:3]
     assert fetch('/'.join(port_root) + '/unknown/index.html')[0] == 404

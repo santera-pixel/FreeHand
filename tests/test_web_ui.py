@@ -10,6 +10,7 @@ from urllib.parse import quote
 import pytest
 
 from freehand import server
+import conftest
 import test_web_e2e as e2e
 import test_web_files as files
 from test_web_math import markdown
@@ -57,8 +58,11 @@ def test_preview_is_readonly_capped_authenticated_and_root_restricted(client):
     assert client.request(prefix + "large.txt")[0] == 413
     outside = (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "drivers" / "etc" / "hosts"
                if os.name == "nt" else Path("/etc/hosts"))
-    (client.hub.cwd / "escape.txt").symlink_to(outside)
-    for path in ("escape.txt", str(outside), "missing.txt", "file://remote/etc/hosts", "", "%00"):
+    escapes = [str(outside), "missing.txt", "file://remote/etc/hosts", "", "%00"]
+    if conftest.symlinks_available():   # a link out of the root needs Developer Mode on Windows
+        (client.hub.cwd / "escape.txt").symlink_to(outside)
+        escapes.insert(0, "escape.txt")
+    for path in escapes:
         assert client.request(prefix + quote(path, safe=""))[0] in (400, 404)
     (client.hub.cwd / "中文.md").write_text("# 标题\n\n**正文**", encoding="utf-8")
     assert client.request(prefix + quote("中文.md"))[1]["text"].startswith("# 标题")

@@ -20,7 +20,7 @@ import pytest
 from fakes import FakeResponses, call, make_session, say, transcript
 from freehand import cli, hooks, mcp, server, session, stats
 from freehand.runtime import agent as runtime
-from freehand.runtime import shellenv, wsclient
+from freehand.runtime import osutil, shellenv, wsclient
 from freehand.snapshots import Snapshots
 
 
@@ -77,9 +77,12 @@ def test_pre_and_post_bash_hooks_block_and_record(tmp_path):
     post_script.write_text(
         f"import json, sys\nopen({str(log_file)!r}, 'a').write(sys.stdin.read())\n"
     )
+    # Hook commands run in the platform shell (bash when Git for Windows is installed), so quote the Windows paths
+    # or bash strips their backslashes and the hook never starts.
+    python = osutil.quote_shell_arg(sys.executable)
     session.save_setting("hooks", {
-        "pre_bash": [f"{sys.executable} {pre_script}"],
-        "post_bash": [f"{sys.executable} {post_script}"],
+        "pre_bash": [f"{python} {osutil.quote_shell_arg(str(pre_script))}"],
+        "post_bash": [f"{python} {osutil.quote_shell_arg(str(post_script))}"],
     })
     srv = FakeResponses([
         [call("bash", 1, command="echo forbidden")],
@@ -139,8 +142,8 @@ def test_an_observational_hook_that_starts_a_background_process_returns_at_once(
 def test_a_blocking_hook_reason_comes_from_stdout_when_stderr_is_silent(tmp_path, monkeypatch):
     script = tmp_path / "refuse.py"
     script.write_text("import sys\nprint('refused on stdout')\nsys.exit(1)\n")
-    monkeypatch.setattr(hooks, "configured",
-                        lambda event: [{"command": f"{sys.executable} {script}", "timeout_s": 5.0}])
+    command = f"{osutil.quote_shell_arg(sys.executable)} {osutil.quote_shell_arg(str(script))}"
+    monkeypatch.setattr(hooks, "configured", lambda event: [{"command": command, "timeout_s": 5.0}])
     assert hooks.run_event("pre_bash", {"command": "echo hi"}, blocking=True) == "refused on stdout"
 
 

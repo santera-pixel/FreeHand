@@ -297,10 +297,28 @@ def _socket_path(name: str, spec: dict[str, Any]) -> Path:
     return path
 
 
-def _sock_call(sock_path: Path, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+def _connect(address: str, timeout: float) -> socket.socket:
+    """Connect to a proxy endpoint: a Unix socket path, or tcp://host:port#token where the OS has no AF_UNIX."""
+    if address.startswith("tcp://"):
+        hostport = address[len("tcp://"):].partition("#")[0]
+        host, _, port = hostport.rpartition(":")
+        return socket.create_connection((host, int(port)), timeout=timeout)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
         s.settimeout(timeout)
-        s.connect(str(sock_path))
+        s.connect(address)
+    except OSError:
+        s.close()
+        raise
+    return s
+
+
+def _sock_call(sock_path: Path | str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    address = str(sock_path)
+    with _connect(address, timeout) as s:
+        s.settimeout(timeout)
+        if address.startswith("tcp://"):
+            s.sendall((json.dumps({"_acp_token": address.partition("#")[2]}) + "\n").encode("utf-8"))
         s.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
         s.shutdown(socket.SHUT_WR)
         chunks: list[bytes] = []

@@ -16,6 +16,32 @@ def shard(value):
     raise argparse.ArgumentTypeError("shard must be INDEX/COUNT with 1 <= INDEX <= COUNT")
 
 
+_LINKS: dict[str, bool] = {}
+
+
+def symlinks_available() -> bool:
+    """Whether this account may create a symlink.
+
+    Windows refuses it without Developer Mode or SeCreateSymbolicLinkPrivilege (WinError 1314), so a test that needs a
+    link to exist on disk asks first instead of dying inside its fixture.
+    """
+    if os.name != "nt":
+        return True
+    if "value" not in _LINKS:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "target"
+            target.write_text("x")
+            try:
+                (Path(folder) / "link").symlink_to(target)
+                _LINKS["value"] = True
+            except OSError:
+                _LINKS["value"] = False
+    return _LINKS["value"]
+
+
 def pytest_addoption(parser):
     parser.addoption("--suite", choices=("all", "core", "browser"), default="all",
                      help="Run all tests, non-browser tests, or real-browser tests")

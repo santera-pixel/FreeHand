@@ -29,7 +29,9 @@ class Terminal:
         if os.name == "nt":
             from freehand.winpty import ConPtyProcess
             shell = osutil.find_shell()
-            self._conpty = ConPtyProcess([shell, "-NoLogo"], cwd=cwd, env=env, rows=30, cols=100)
+            # bash takes no PowerShell switches: with `-NoLogo` Git bash printed its usage and exited at once.
+            args = [shell] if Path(shell).stem.lower() in ("bash", "sh") else [shell, "-NoLogo"]
+            self._conpty = ConPtyProcess(args, cwd=cwd, env=env, rows=30, cols=100)
             self.process: Any = self._conpty
             threading.Thread(target=self._read_winpty, daemon=True, name="freehand-terminal").start()
             return

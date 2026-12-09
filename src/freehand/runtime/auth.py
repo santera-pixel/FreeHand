@@ -76,8 +76,12 @@ def home() -> Path:
         _PRIVATE_HOMES.add(key)
         with contextlib.suppress(OSError):
             path.mkdir(parents=True, exist_ok=True, mode=0o700)
-            if path.stat().st_mode & 0o077 and path.stat().st_uid == os.getuid():
-                path.chmod(0o700)
+            # POSIX mode bits are what keep other local accounts out there; on Windows the profile's ACL already does,
+            # and neither st_uid nor os.getuid exists.
+            if os.name != "nt":
+                stat = path.stat()
+                if stat.st_mode & 0o077 and stat.st_uid == os.getuid():
+                    path.chmod(0o700)
     return path
 
 

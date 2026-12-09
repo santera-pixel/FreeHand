@@ -12,7 +12,10 @@ import time
 import pytest
 
 from fakes import FakeResponses, call, say
+from pathlib import Path
+
 from freehand import session
+from freehand.runtime import osutil
 
 
 class Peer:
@@ -105,6 +108,49 @@ def configure(srv):
                             "model": "offline", "session_titles": "off"})
 
 
+def alive(pid: int) -> bool:
+    """True when *pid* is running. Signal 0 has no Windows meaning: os.kill(pid, 0) raises there."""
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+    # Git's bash reports its own MSYS pid, which no Windows API can see: ask the same ps that knows it.
+    bash = osutil.find_bash()
+    if bash:
+        ps = Path(bash).resolve().parent.parent / "usr" / "bin" / "ps.exe"
+        if ps.is_file():
+            return subprocess.run([str(ps), "-p", str(pid)], capture_output=True,
+                                  stdin=subprocess.DEVNULL).returncode == 0
+    import ctypes
+    handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)      # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong()
+        if not ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == 259                                          # STILL_ACTIVE
+    finally:
+        ctypes.windll.kernel32.CloseHandle(handle)
+
+
+def same_folder(reported: str, folder) -> bool:
+    """Compare a shell-reported path with a Windows one: Git's bash reports the MSYS spelling of the same folder."""
+    from pathlib import Path
+    if Path(reported).resolve() == Path(folder).resolve():
+        return True
+    bash = osutil.find_bash()
+    if bash:
+        cygpath = Path(bash).resolve().parent.parent / "usr" / "bin" / "cygpath.exe"
+        if cygpath.is_file():
+            out = subprocess.run([str(cygpath), "-w", reported], capture_output=True, stdin=subprocess.DEVNULL,
+                                 text=True)
+            return out.returncode == 0 and Path(out.stdout.strip()).resolve() == Path(folder).resolve()
+    return False
+
+
 def updates(peer, kind):
     return [m["params"]["update"] for m in peer.seen if m.get("method") == "session/update"
             and m["params"]["update"]["sessionUpdate"] == kind]
@@ -167,13 +213,15 @@ def test_cancel_running_command_and_continue(peers, tmp_path):
                                  for c in m.get("params", {}).get("update", {}).get("content", [])
                                  if isinstance(c, dict)))
         pid = int((tmp_path / "command.pid").read_text())
-        os.kill(pid, 0)
+        assert alive(pid)
         busy = peer.response(peer.prompt(sid, "must not steer"))
         assert "error" in busy
         peer.send("session/cancel", {"sessionId": sid}, notification=True)
         assert peer.response(rid)["result"] == {"stopReason": "cancelled"}
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+        deadline = time.monotonic() + 5
+        while alive(pid) and time.monotonic() < deadline:
+            time.sleep(.05)
+        assert not alive(pid)
         assert not (tmp_path / "should-not-exist").exists()
         assert peer.response(peer.prompt(sid, "continue"))["result"]["stopReason"] == "end_turn"
     finally:
@@ -378,7 +426,7 @@ def test_two_prompts_run_concurrently_with_distinct_cwds_and_mcp(peers, tmp_path
                 output = next(i["output"] for i in provider.requests[1]["input"]
                               if i.get("type") == "function_call_output")
                 assert word in output
-                assert (folder / "cwd.txt").read_text().strip() == str(folder)
+                assert same_folder((folder / "cwd.txt").read_text().strip(), folder)
             assert {m["params"]["sessionId"] for m in peer.seen if m.get("method") == "session/update"} == {sid1, sid2}
     finally:
         left.close()
@@ -449,8 +497,8 @@ def test_a_client_that_does_not_read_stdout_cannot_hold_the_agent_open():
 
 
 def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
-    import fcntl
     from freehand import acp, control
+    from freehand.runtime import osutil
     srv = FakeResponses([[say("sent the second time")]])
     configure(srv)
     out = []
@@ -470,12 +518,33 @@ def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
         ctl = server.sessions[sid].ctl
         work = ctl.work
 
+        lock_path = osutil.session_lock_path(ctl.dir)
+
         def taken_first(*args):
-            # another Freehand process takes the session after send() found it free and before the turn locks it
+            # another Freehand process takes the session after send() found it free and before the turn locks it.
+            # The holder must be a real second process: flock/LockFileEx are cross-process, and a nested acquire in
+            # this one would succeed rather than refuse.
+            from pathlib import Path
             ctl.work = work
-            with open(ctl.dir / ".state" / "session.lock", "a+") as elsewhere:
-                fcntl.flock(elsewhere, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            holder = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import sys, pathlib\n"
+                 "sys.path.insert(0, sys.argv[2])\n"
+                 "from freehand.runtime import osutil\n"
+                 "with osutil.file_lock(pathlib.Path(sys.argv[1]), blocking=False):\n"
+                 "    print('locked', flush=True)\n"
+                 "    sys.stdin.readline()\n",
+                 str(lock_path), str(Path(osutil.__file__).resolve().parents[2])],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                ready = holder.stdout.readline().strip()
+                if ready != "locked":
+                    holder.wait(5)
+                    raise AssertionError(f"lock holder failed to start: {ready!r} {holder.stderr.read()!r}")
                 work(*args)
+            finally:
+                holder.kill()
+                holder.wait(5)
 
         ctl.work = taken_first
         prompt = {"sessionId": sid, "prompt": [{"type": "text", "text": "never recorded"}]}

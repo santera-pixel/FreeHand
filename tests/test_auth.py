@@ -174,10 +174,15 @@ def test_the_home_is_private_to_its_owner_even_if_an_older_version_left_it_open(
     fresh = tmp_path / "fresh"
     monkeypatch.setenv("FREEHAND_HOME", str(fresh))
     assert auth.home() == fresh
-    assert stat.S_IMODE(fresh.stat().st_mode) == 0o700
     old = tmp_path / "old"
     old.mkdir(mode=0o755)
     old.chmod(0o755)
     monkeypatch.setenv("FREEHAND_HOME", str(old))
     auth.home()
+    if os.name == "nt":
+        # Windows has no POSIX mode bits to tighten: mkdir(mode=...) is ignored there and the profile's ACL is what
+        # keeps other accounts out, which auth.home() documents. The contract on this platform is a usable home.
+        assert fresh.is_dir() and old.is_dir()
+        return
+    assert stat.S_IMODE(fresh.stat().st_mode) == 0o700
     assert stat.S_IMODE(old.stat().st_mode) == 0o700

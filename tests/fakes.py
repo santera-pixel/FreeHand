@@ -143,7 +143,7 @@ def py_cmd(code: str) -> str:
     runner = f"import base64; exec(compile(base64.b64decode({encoded!r}).decode('utf-8'), '<test>', 'exec'))"
     exe = osutil.quote_shell_arg(sys.executable)
     arg = osutil.quote_shell_arg(runner)
-    return f"& {exe} -c {arg}" if osutil.IS_WINDOWS else f"{exe} -c {arg}"
+    return f"& {exe} -c {arg}" if osutil.shell_is_powershell() else f"{exe} -c {arg}"
 
 
 def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
