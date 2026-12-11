@@ -1,0 +1,145 @@
+/* Memory: what the harness knows about this project, opened from the header.
+   One small constellation, three gauges, then the rows that changed a decision.
+   Motion is short and only on open; prefers-reduced-motion turns it off. */
+.memory-trigger { position: relative; width: 30px; height: 30px; display: grid; place-items: center; flex: none; }
+.memory-trigger[hidden] { display: none; }
+.memory-glyph { position: relative; width: 18px; height: 18px; display: block; }
+.memory-glyph i { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--muted);
+                  transition: background .3s ease, transform .3s ease; }
+.memory-glyph i:nth-child(1) { left: 0; top: 7px; }
+.memory-glyph i:nth-child(2) { left: 7px; top: 1px; }
+.memory-glyph i:nth-child(3) { left: 12px; top: 10px; }
+.memory-glyph::before, .memory-glyph::after { content: ""; position: absolute; height: 1px; background: var(--hair);
+                  transform-origin: 0 50%; transition: background .3s ease; }
+.memory-glyph::before { width: 9px; left: 3px; top: 8px; transform: rotate(-32deg); }
+.memory-glyph::after { width: 9px; left: 8px; top: 9px; transform: rotate(34deg); }
+.memory-trigger:hover .memory-glyph i, .memory-trigger[aria-expanded="true"] .memory-glyph i { background: var(--accent); }
+.memory-trigger:hover .memory-glyph::before, .memory-trigger:hover .memory-glyph::after,
+.memory-trigger[aria-expanded="true"] .memory-glyph::before,
+.memory-trigger[aria-expanded="true"] .memory-glyph::after { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.memory-trigger[data-state="fresh"] .memory-glyph { animation: mp-breathe 5s ease-in-out infinite; }
+.memory-trigger[data-state="stale"] .memory-glyph i { background: var(--amber, #d97706); }
+@keyframes mp-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+
+.memory-panel { position: fixed; top: var(--mp-top, 62px); right: var(--mp-right, 18px); z-index: 70;
+                width: min(424px, calc(100vw - 16px)); max-height: calc(100vh - var(--mp-top, 62px) - 24px);
+                overflow: auto; overscroll-behavior: contain; padding: 14px 16px 12px;
+                background: var(--raised); color: var(--soft); border: 1px solid var(--hair);
+                border-radius: 16px; box-shadow: var(--shadow), 0 0 0 1px color-mix(in srgb, var(--ink) 3%, transparent);
+                transform-origin: top right; animation: mp-in .22s cubic-bezier(.2, .8, .2, 1); }
+.memory-panel[hidden] { display: none; }
+.memory-panel:focus { outline: none; }
+@keyframes mp-in { from { opacity: 0; transform: translateY(-7px) scale(.985); }
+                   to { opacity: 1; transform: none; } }
+
+.mp-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 2px; }
+.mp-headtext { flex: 1 1 auto; min-width: 0; }
+.mp-title { margin: 0; color: var(--ink); font-size: 13px; font-weight: 600; letter-spacing: .01em; }
+.mp-repo { margin-top: 2px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden;
+           text-overflow: ellipsis; }
+.mp-repo b { color: var(--muted); font-weight: 500; }
+.mp-close { flex: none; width: 24px; height: 24px; border-radius: 7px; color: var(--muted); font-size: 13px;
+            display: grid; place-items: center; }
+.mp-close:hover { background: var(--fill); color: var(--ink); }
+
+.mp-gauges { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 10px;
+             animation: mp-rise .35s ease both; animation-delay: .03s; }
+.mp-gauge { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px 6px;
+            border: 1px solid var(--hair); border-radius: 12px; background: var(--side); }
+.mp-ring { width: 54px; height: 54px; transform: rotate(-90deg); }
+.mp-ring .mp-track { fill: none; stroke: var(--hair); stroke-width: 5; }
+.mp-ring .mp-fill { fill: none; stroke: var(--accent); stroke-width: 5; stroke-linecap: round;
+                    stroke-dasharray: var(--p, 0) 100; transition: stroke-dasharray 1s cubic-bezier(.2, .8, .2, 1); }
+.mp-ring .mp-fill.low { stroke: var(--amber, #d97706); }
+.mp-gauge b { font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.mp-gauge span { font-size: 10.5px; color: var(--muted); letter-spacing: .02em; }
+
+.mp-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px;
+            animation: mp-rise .35s ease both; animation-delay: .07s; }
+.mp-tile { padding: 7px 8px 6px; border-radius: 10px; background: var(--fill); min-width: 0; }
+.mp-tile b { display: block; color: var(--ink); font-size: 15px; font-weight: 600; letter-spacing: -.01em;
+             font-variant-numeric: tabular-nums; }
+.mp-tile span { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden;
+                text-overflow: ellipsis; }
+
+.mp-section { border-top: 1px solid var(--hair); padding-top: 10px; margin-top: 10px;
+              animation: mp-rise .35s ease both; animation-delay: calc(.1s + var(--i, 0) * .035s); }
+.mp-section > h3 { margin: 0 0 6px; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+                   color: var(--muted); display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.mp-section > h3 em { font-style: normal; letter-spacing: 0; text-transform: none; font-weight: 500; color: var(--muted); }
+.mp-graph { width: 100%; height: 132px; margin: -2px 0 2px; }
+.mp-graph line { stroke: var(--hair); stroke-width: 1; }
+.mp-graph circle { fill: var(--accent); fill-opacity: .22; stroke: var(--accent); stroke-width: 1.2;
+                   opacity: 0; transform-box: fill-box; transform-origin: center;
+                   animation: mp-node .5s ease forwards; animation-delay: calc(.12s + var(--i, 0) * .03s); }
+.mp-graph circle:hover { fill-opacity: .5; }
+.mp-graph text { fill: var(--muted); font-size: 7.5px; pointer-events: none; }
+@keyframes mp-node { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
+
+.mp-rows { display: flex; flex-direction: column; gap: 5px; }
+.mp-row { display: grid; grid-template-columns: 6px 1fr auto; gap: 8px; align-items: start; padding: 5px 7px;
+          border-radius: 8px; transition: background .15s ease; }
+.mp-row:hover { background: var(--fill); }
+.mp-dot { width: 6px; height: 6px; margin-top: 5px; border-radius: 50%; background: var(--accent); }
+.mp-dot.lesson { background: var(--amber, #d97706); }
+.mp-text { min-width: 0; color: var(--soft); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.mp-text small { display: block; margin-top: 2px; color: var(--muted); font-size: 10.5px;
+                 font-family: var(--mono, ui-monospace, monospace); white-space: nowrap; overflow: hidden;
+                 text-overflow: ellipsis; }
+.mp-when { color: var(--muted); font-size: 10.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mp-empty { padding: 6px 2px; color: var(--muted); font-size: 11.5px; }
+.mp-empty code { font-family: var(--mono, ui-monospace, monospace); color: var(--muted); font-size: 11px; }
+
+.mp-heat { display: flex; align-items: flex-end; gap: 3px; height: 26px; margin: 2px 0 4px; }
+.mp-heat i { flex: 1 1 0; min-height: 2px; height: var(--h, 2px); border-radius: 2px; background: var(--hair);
+             transition: height .6s cubic-bezier(.2, .8, .2, 1), background .3s ease; }
+.mp-heat i.on { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.mp-save { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 4px; }
+.mp-save b { color: var(--ink); font-size: 22px; font-weight: 600; letter-spacing: -.02em;
+             font-variant-numeric: tabular-nums; }
+.mp-save span { color: var(--muted); font-size: 11px; }
+.mp-bar { height: 5px; border-radius: 3px; background: var(--hair); overflow: hidden; margin-bottom: 6px; }
+.mp-bar i { display: block; height: 100%; width: var(--w, 0%); border-radius: 3px; background: var(--accent);
+            transition: width .9s cubic-bezier(.2, .8, .2, 1); }
+.mp-foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--hair); display: flex;
+           justify-content: space-between; gap: 8px; color: var(--muted); font-size: 10.5px; }
+.mp-foot a { color: var(--muted); text-decoration: none; }
+.mp-foot a:hover { color: var(--ink); }
+.mp-error { color: var(--amber, #d97706); font-size: 11.5px; padding: 6px 2px; }
+.mp-skel i { display: block; height: 10px; border-radius: 5px; background: var(--fill); margin: 7px 0;
+             animation: mp-pulse 1.2s ease-in-out infinite; }
+.mp-skel i:nth-child(2) { width: 78%; }
+.mp-skel i:nth-child(3) { width: 52%; }
+@keyframes mp-pulse { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
+@keyframes mp-rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+
+@media (max-width: 560px) {
+  .memory-panel { right: 8px; width: calc(100vw - 16px); --mp-top: 56px; }
+  .mp-tiles { grid-template-columns: repeat(2, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .memory-panel, .mp-gauges, .mp-tiles, .mp-section, .mp-graph circle, .mp-skel i,
+  .memory-trigger[data-state="fresh"] .memory-glyph { animation: none; }
+  .mp-ring .mp-fill, .mp-bar i, .mp-heat i, .mp-row { transition: none; }
+}
+.mp-session { width: 100%; background: none; border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.mp-session:hover .mp-when { color: var(--accent); }
+.mp-gauge.unknown .mp-fill { stroke: transparent; }
+.mp-gauge.unknown b { color: var(--muted); }
+
+.mp-tabs { display: flex; gap: 2px; margin: 10px 0 2px; padding: 2px; border-radius: 9px; background: var(--fill); }
+.mp-tab { flex: 1 1 0; position: relative; padding: 5px 6px; border-radius: 7px; font-size: 11px; color: var(--muted);
+          background: none; border: 0; cursor: pointer; transition: color .15s ease, background .15s ease; }
+.mp-tab:hover { color: var(--ink); }
+.mp-tab[aria-selected="true"] { color: var(--ink); background: var(--raised);
+                                box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent); }
+.mp-tab em { font-style: normal; color: var(--muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
+.mp-view { animation: mp-view-in .2s ease both; }
+.mp-view[hidden] { display: none; }
+@keyframes mp-view-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .mp-view { animation: none; } .mp-tab { transition: none; } }
+.mp-index { margin-top: 8px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--accent);
+            background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink);
+            font-size: 11.5px; cursor: pointer; transition: background .15s ease; }
+.mp-index:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.mp-index:disabled { opacity: .6; cursor: default; }

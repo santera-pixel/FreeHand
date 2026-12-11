@@ -165,7 +165,13 @@ def chatgpt() -> dict[str, Any]:
     return {**base, "state": "ok", "plan": str(snapshot.get("planType") or ""), "windows": windows}
 
 
-READERS: dict[str, Callable[[], dict[str, Any]]] = {"chatgpt": chatgpt}
+def commandcode() -> dict[str, Any]:
+    """The Command Code plan's windows, read from its own account endpoints with the key this conversation uses."""
+    from freehand import ccmeter
+    return ccmeter.limits()
+
+
+READERS: dict[str, Callable[[], dict[str, Any]]] = {"chatgpt": chatgpt, "commandcode": commandcode}
 
 
 INSTALLERS: dict[str, Callable[[], dict[str, Any]]] = {"chatgpt": install_codex}

@@ -34,8 +34,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
-                      workbench)
+from freehand import (__version__, attachments, connections, export, mcp, memory, modelicons, session, ui,
+                      usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, osutil, providers
@@ -537,6 +537,11 @@ class Hub:
                 rows.append({"id": name, "label": spec["label"], "name": spec["label"], "present": google,
                              "source": "sign-in" if google else "", "detail": "Google Cloud sign-in",
                              "provider": spec["provider"], "primary": False})
+        from freehand import ccmeter                  # the Command Code plan, when that is what is connected
+        if ccmeter.current() is not None:
+            rows.append({"id": "commandcode", "label": "Command Code", "name": "Command Code", "present": True,
+                         "source": "connection", "detail": "api.commandcode.ai", "provider": providers.CHAT,
+                         "primary": False})
         return rows
 
     @staticmethod
@@ -896,6 +901,7 @@ class Handler(BaseHTTPRequestHandler):
                 "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob: "
                                            # site icons of web links in replies (md.js `webIcon`)
                                            "https://www.google.com https://*.gstatic.com; "
+                                           "connect-src 'self' http://127.0.0.1:7879 http://localhost:7879; "
                                            "frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; "
                                            "frame-ancestors 'none'"})
             return
@@ -944,6 +950,8 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "ping"]:              # desktop heartbeat and build replacement safety
             self.json({"build": hub.build, "version": __version__,
                        "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()})
+        elif len(parts) == 3 and parts[:2] == ["api", "memory"]:
+            self.json(memory.panel(hub.controller(parts[2]).cwd))
         elif parts == ["api", "state"]:
             limit = int(query["projects"]) if str(query.get("projects") or "").isdigit() else MAX_LISTED
             every = [p for p in str(query.get("all") or "").split("\n") if p]
@@ -1205,6 +1213,8 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "trust"]:
             session.set_trust(hub.folder(data.get("cwd")), bool(data.get("trusted")))
             return {"ok": True}
+        if len(parts) == 4 and parts[:2] == ["api", "memory"] and parts[3] == "index":
+            return memory.start_index(hub.controller(parts[2]).cwd)
         if parts == ["api", "sessions"]:
             return {"id": hub.create(hub.location(data), data.get("worktree")).dir.name}
         if parts == ["api", "projects"]:

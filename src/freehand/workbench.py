@@ -501,6 +501,13 @@ class Workbench:
                 rows.append(row)
             return {"items": rows,
               "note": "Local session estimates, not a provider bill or remaining subscription quota."}
+        if action == "commandcode":      # the meter above the composer: plan, spend, tok/s, cache hit
+            from freehand import ccmeter
+            require(isinstance(data.get("session") or "", str), "Invalid session ID.")
+            return ccmeter.status(str(data.get("session") or ""), data.get("fresh") == "1")
+        if action == "tokens":            # the drawer: one conversation's tokens, spelled out
+            from freehand import ccmeter
+            return ccmeter.breakdown(str(data.get("session") or ""))
         if action == "limits":
             rows = []
             for cred in self.hub.credentials():      # a service nothing can report on has no row: none is made up

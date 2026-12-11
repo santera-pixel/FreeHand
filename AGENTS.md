@@ -50,6 +50,10 @@ When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm ru
 - A capability the person installs — a skill, an MCP server, a card in `~/.freehand/plugins/`, a hook — is known to
   a session without anyone writing it into their `AGENTS.md`. A new kind of capability goes into
   `session.capabilities()` and into the test that proves a session is told about it, or it is not finished.
+- The installed customizations (Command Code meter, memory panel, teamd panels, the dons drawer tab) are committed
+  in this tree and synced into the packaged runtimes by the patchers kept beside this checkout (`freehand-quota`,
+  `freehand-memory`). They are work from other sessions: never discard, revert or clean them away without the
+  person naming them. A clean tree is not the same as a correct one.
 - A change in behaviour comes with a test. Never call a real model API from a test.
 - The version lives in four places that must match: `__version__` in `src/freehand/__init__.py`, `VERSION` in
   `src/freehand/runtime/agent.py`, `version` in `desktop/package.json`, and `desktop/package-lock.json`.
