@@ -2839,6 +2839,7 @@ async function loadOverview(cwd, current = () => true) {
   try { localStorage.setItem("freehand.cwd", data.cwd); } catch { /* not kept */ }
   applyTheme(data.theme);
   if (!view.state) drawModel();
+  window.freehandCommandCode?.setBusy(Boolean(view.state?.busy));
   $("about").textContent = "";                        // the version is in Settings, About
   drawSessions();
   return data;
@@ -3589,11 +3590,14 @@ async function openSession(id, carry = false) {
   }
   markSeen(id);
   keep("freehand.lastSession", id);
+  window.freehandCommandCode?.setSession(id);
+  window.freehandMemory?.setSession(id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
   setState(null);
   drawHistory(data.history, atWork(data.state));
   setState(data.state);
   window.freehandSuggestions?.resume();
+  window.freehandCommandCode?.setBusy(Boolean(data.state.busy));
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
   if (typeof document === "undefined" || document.activeElement === focusStart
     || document.activeElement === document.body) $("input").focus();
