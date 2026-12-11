@@ -534,9 +534,22 @@ def result_text(result: dict[str, Any], save_dir: Path | None = None) -> str:
     return "\n".join(out)
 
 
-def note(names: list[str], command: str) -> str:
-    """What a session's first message says about the servers: their names, and how bash reaches them."""
-    return ("<mcp_servers>\nMCP servers the person has set up, reached from bash: "
-            f"`{command} tools <server>` lists a server's tools, `{command} tools <server> <tool>` shows one with its "
-            f"input schema, and `{command} call <server> <tool> '<JSON arguments>'` calls it.\n"
-            + "\n".join(f"- {n}" for n in names) + "\n</mcp_servers>")
+def note(specs: dict[str, dict[str, Any]] | list[str], command: str) -> str:
+    """What a session is told about the servers: their names, what each is for when its spec says so, and how
+    bash reaches them. A name alone is still listed, so a host that passes only names loses nothing."""
+    if isinstance(specs, dict):
+        items = [(str(k), v) for k, v in specs.items()
+                 if isinstance(v, dict) and (v.get("command") or v.get("url"))]
+    else:
+        items = [(str(n), {}) for n in specs]
+    rows = []
+    for name, spec in items:
+        description = " ".join(str(spec.get("description") or "").split())
+        rows.append(f"- {name}: {description}" if description else f"- {name}")
+    if not rows:
+        return ""
+    reach = (f"`{command} tools <server>` lists a server's tools, `{command} tools <server> <tool>` shows one with "
+             f"its input schema, and `{command} call <server> <tool> '<JSON arguments>'` calls it.")
+    sep = chr(10)
+    return sep.join(["<mcp_servers>", "MCP servers the person has set up, reached from bash: " + reach]
+                    + rows + ["</mcp_servers>"])

@@ -307,6 +307,8 @@ class Controller:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
+        if resumed and session.refresh_capabilities(session_dir, cwd):
+            self.agent.load_prompt()     # a module installed since this session began
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []

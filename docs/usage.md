@@ -167,9 +167,41 @@ freehand mcp call files read_file '{"path": "todo.md"}'
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
 
-A session whose first message is sent while servers are set up is told their names and the `tools` and `call`
-commands, nothing more. The model lists a server's tools when it wants them, so no tool description is in the
-context before that, and a session without servers starts as it always did.
+A session is told the servers when it starts, in its system prompt: their names, a one-line description when the
+spec has one, and the `tools` and `call` commands. The prompt is written once, so a resume and a compaction keep it.
+Give a server a description and the model knows what it is for without opening it:
+
+```bash
+freehand mcp add blender --description "Blender 5.3: objects, materials, render" -- /path/to/blender-mcp
+freehand mcp                       # the description is shown beside each server
+```
+
+The model lists a server's tools when it wants them, so no tool description is in the context before that, and a
+session without servers starts as it always did.
+
+## Capability cards
+
+Freehand reads skills, MCP servers and hooks by itself. A card covers everything else this machine has: a
+command-line tool, a local service, a script. One Markdown file per module in `~/.freehand/plugins/`:
+
+```markdown
+---
+name: dons
+kind: CLI
+description: Web research: search, fetch, crawl, screenshot.
+when: Finding references, documentation or images.
+call: dons search "query" --intent image --max 6
+---
+- Runs are ledgered to ~/.dons-harness/runs.json.
+```
+
+`name`, `kind`, `description` and `call` are read; the body is free notes. Every session is given the cards in its
+system prompt, with nothing to add to `AGENTS.md`. A `kind: MCP` card describes a server that is already in
+`mcp_servers`; a card for a server that is not configured is left out. Skills marked
+`disable-model-invocation: true`, which are never offered in the first message, are listed here too, so the model
+knows they exist when the person names one. A session takes the cards as they are when it starts, and again when
+it is resumed, so a module installed in between is known without starting over. `freehand capabilities` prints
+exactly what a session started here is told.
 
 A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
 this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.

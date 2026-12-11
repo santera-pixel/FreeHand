@@ -17,3 +17,8 @@ node_modules/
 # Self-contained desktop CLI build output
 /desktop/runtime/
 /desktop/.pyinstaller/
+
+# Local install directory for the Windows build (Freehand.exe and its resources)
+/app/
+.q/
+graphify-out/

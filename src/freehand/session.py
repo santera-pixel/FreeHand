@@ -581,13 +581,19 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         cwd.mkdir(parents=True)
     prompt = PROMPT.read_text(encoding="utf-8")
     prompt += DISPLAY_NOTE if web else ""
-    (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8", newline="\n")
-    config = new_config(cwd, interactive=interactive, overrides=overrides)
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is
     trusted_in = Path(worktree["project"]) if worktree else cwd
-    config.setdefault("project_instructions", trust(trusted_in) is True if project else False)
+    trusted = trust(trusted_in) is True if project else False
+    if isinstance(overrides, dict) and "project_instructions" in overrides:
+        trusted = overrides["project_instructions"] is not False   # the same rule context_block applies
+    # In the system prompt, not the first message: a resume and a compaction both keep it, and a capability
+    # installed months ago should not depend on the first message still being in the conversation.
+    prompt += capabilities(cwd, project=trusted)
+    (d / "prompt.md").write_bytes((prompt + (INTERACTIVE_NOTE if interactive else "")).encode("utf-8"))
+    config = new_config(cwd, interactive=interactive, overrides=overrides)
+    config.setdefault("project_instructions", trusted)
     if not project:
         config.update(workdir=str(cwd), project_instructions=False)
     (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
@@ -1044,6 +1050,8 @@ def front_matter(text: str) -> dict[str, str]:
     """The `key: value` lines between the two `---` lines that open a SKILL.md; a value may be quoted, or run over
     indented lines after `>` or `|`. Nothing else of YAML is read: a skill needs its name and description only."""
     lines = text.splitlines()
+    if lines:
+        lines[0] = lines[0].lstrip(chr(65279))     # a file saved with a byte-order mark still opens with ---
     if not lines or lines[0].strip() != "---":
         return {}
     out: dict[str, str] = {}
@@ -1094,6 +1102,111 @@ def _model_invocation(value: str | None) -> bool:
     return (value or "").strip().lower() not in ("true", "yes", "1")
 
 
+MAX_ABOUT = 180         # one line per capability; the page on disk carries the rest
+MAX_CARDS = 60          # a prompt is not a catalogue; past this the page on disk is the reference
+
+
+def brief(text: str, limit: int = MAX_ABOUT) -> str:
+    """One line, cut at a word, so a long description does not end mid-syllable."""
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0]
+    return cut + "..."
+
+
+def plugin_cards() -> tuple[list[dict[str, str]], int]:
+    """Cards for what FreeHand cannot see by itself: ``$FREEHAND_HOME/plugins/NAME.md`` with name, kind,
+    description, when and call in its front matter. A card is how a command-line module, a service or a browser
+    tool becomes known to every session without a sentence in the person's AGENTS.md. One card per name, the
+    first by file name; a card that cannot be read is skipped rather than allowed to stop a session."""
+    folder = auth.home() / "plugins"
+    files = sorted(folder.glob("*.md")) if folder.is_dir() else []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    # Reading is bounded: a folder of thousands must not hold a session at its first message.
+    for f in files[:MAX_CARDS * 3]:
+        try:
+            meta = front_matter(f.read_text(encoding="utf-8", errors="replace")[:8000])
+        except OSError:
+            continue
+        name = (meta.get("name") or "").strip() or f.stem
+        if name in seen:
+            continue
+        seen.add(name)
+        kind = (meta.get("kind") or "module").strip()
+        kind = {"mcp": "MCP", "cli": "CLI"}.get(kind.lower(), kind)
+        out.append({"name": name, "kind": kind,
+                    "description": brief(meta.get("description") or ""),
+                    "call": " ".join((meta.get("call") or "").split())[:MAX_ABOUT]})
+    return out, len(files)
+
+
+def capabilities(cwd: Path, project: bool = True) -> str:
+    """What this installation has beyond bash, for the system prompt: each MCP server with what it is for, a card
+    for anything FreeHand cannot see by itself, and the skills never offered in the first message. Written once
+    when the session starts, so a resume and a compaction both keep it; empty when there is nothing to say."""
+    from freehand import mcp
+    cards, total = plugin_cards()
+    by_name = {c["name"]: c for c in cards}
+    servers = mcp.servers(load_settings())
+    rows = []
+    for name, spec in servers.items():
+        card = by_name.get(name) or {}
+        description = brief(str(spec.get("description") or card.get("description") or ""))
+        rows.append("- MCP " + name + (": " + description if description else ""))
+    shown = cards[:MAX_CARDS]
+    for c in shown:
+        if c["name"] in servers:
+            continue
+        if c["kind"] == "MCP":
+            # A card for a server no longer in config.json would send the model after something that is not there.
+            continue
+        rows.append("- " + c["kind"] + " " + c["name"] + (": " + c["description"] if c["description"] else ""))
+    if total > len(shown):
+        rows.append("- " + str(total - len(shown)) + " more cards in " + str(auth.home() / "plugins"))
+    for s in skills(cwd, project):
+        if s["model_invocation"]:
+            continue
+        rows.append("- skill " + s["name"] + ": " + s["description"][:200] + " (read " + s["path"] + ")")
+    if not rows:
+        return ""
+    hint = ""
+    if servers:
+        command = own_command() + " mcp"
+        hint = ("MCP servers are reached from bash: `" + command + " tools <server>` lists a server's tools, and `"
+                + command + " call <server> <tool> '<JSON arguments>'` calls one." + chr(10))
+    sep = chr(10)
+    return (sep + "<capabilities>" + sep
+            + "What this installation has beyond bash, reachable now. Check here before asking the person what a "
+              "tool, module or plugin is." + sep + hint
+            + sep.join(rows) + sep + "</capabilities>" + sep)
+
+
+def refresh_capabilities(d: Path, cwd: Path, project: bool = True) -> bool:
+    """Bring a resumed session's capabilities up to date, for a module installed since it began: the block is
+    rewritten in its prompt.md, or added to a session that started before capabilities existed. Returns whether
+    the file changed, so the caller reloads the prompt only then."""
+    p = d / "prompt.md"
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    fresh = capabilities(cwd, project).strip()
+    start, end = text.find("<capabilities>"), text.find("</capabilities>")
+    if start >= 0 and end > start:
+        rest = text[end + len("</capabilities>"):]
+        new = text[:start] + fresh + rest if fresh else text[:start].rstrip() + rest
+    elif fresh:
+        new = text.rstrip() + chr(10) * 2 + fresh + chr(10)
+    else:
+        return False
+    if new == text:
+        return False
+    p.write_bytes(new.encode("utf-8"))
+    return True
+
+
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
                   mcp_names: list[str] | None = None) -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
@@ -1114,9 +1227,10 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
         parts.append("<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a "
                      f"file when your task matches its description.\n{rows}\n</skills>")
     from freehand import mcp
-    names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
-    if names:
-        parts.append(mcp.note(names, own_command() + " mcp"))
+    # The person's own servers are already in the system prompt (capabilities); a list that differs from them, as an
+    # ACP host's extra servers do, is the only one that needs saying here.
+    if mcp_names:
+        parts.append(mcp.note(mcp_names, own_command() + " mcp"))
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
 
 
@@ -1128,8 +1242,19 @@ def own_command() -> str:
     import shutil
     import sys
     found = shutil.which("freehand")
-    if found and Path(found).resolve().parent == Path(sys.executable).parent:
-        return "freehand"
+    def _same(a: Path, b: Path) -> bool:
+        return os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))
+    exe_dir = Path(sys.executable).resolve().parent
+    if found:
+        found_dir = Path(found).resolve().parent
+        # Commands run in `bash -lc`, a login shell: a venv that only this process's PATH knows (uv run) is not on
+        # its PATH, so the bare name would be one the model cannot run.
+        venv = os.environ.get("VIRTUAL_ENV")
+        venv_bin = Path(venv) / ("Scripts" if osutil.WINDOWS else "bin") if venv else None
+        only_in_venv = venv_bin is not None and _same(found_dir, venv_bin)
+        if not only_in_venv and (_same(found_dir, exe_dir) or (
+                osutil.WINDOWS and _same(found_dir, exe_dir / "Scripts"))):
+            return "freehand"
     if getattr(sys, "frozen", False):
         return shlex.quote(sys.executable)
     return f"{shlex.quote(sys.executable)} -m freehand"

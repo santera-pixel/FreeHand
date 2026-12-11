@@ -8,6 +8,7 @@ Freehand keeps everything under `~/.freehand/` (or `$FREEHAND_HOME`).
 | `auth.json` | credentials (mode 0600): the ChatGPT sign-in and API keys saved with `freehand login` |
 | `AGENTS.md` | your own instructions, given to the model at the start of every session |
 | `skills/` | your skills (see [Skills](usage.md#skills)) |
+| `plugins/` | capability cards for what Freehand cannot read by itself, one `NAME.md` per module (see [Capability cards](usage.md#capability-cards)) |
 | `sessions/` | one directory per session |
 | `workspaces/` | persistent working directories for No project sessions; kept when conversations are deleted |
 | `models.json` | cached model list and context windows |
