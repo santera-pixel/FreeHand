@@ -20,3 +20,5 @@ node_modules/
 
 # Local install directory for the Windows build (Freehand.exe and its resources)
 /app/
+.q/
+graphify-out/

@@ -823,6 +823,21 @@ def cmd_skills(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_capabilities(args: argparse.Namespace) -> int:
+    """What a session started here is told about this installation, beyond bash."""
+    from freehand import session
+    cwd = Path.cwd()
+    trusted = session.trust(cwd) is True
+    block = session.capabilities(cwd, project=trusted)
+    if not block:
+        print("Nothing beyond bash: no MCP servers, no cards in " + str(session.auth.home() / "plugins"))
+        return 0
+    print(block.strip())
+    if not trusted:
+        print("This folder is not trusted, so its own skills are left out.")
+    return 0
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
     """The person's MCP servers: list, add, remove; and what the model runs from bash: tools, call."""
     import re
@@ -843,7 +858,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         for name, spec in known.items():
             tag = " (persistent)" if spec.get("persistent") else ""
             label = "ACP session server" if "_acp_socket" in spec else mcp.describe(spec)
-            print(f"{name}  {label}{tag}")
+            about = f"  {spec['description']}" if spec.get("description") else ""
+            print(f"{name}  {label}{tag}{about}")
         if not known:
             print("No MCP servers. Add one with `freehand mcp add NAME -- COMMAND [ARGS...]` or "
                   "`freehand mcp add NAME --url URL`.")
@@ -865,6 +881,9 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         spec = ({"url": args.url, **({"headers": pairs["headers"]} if pairs["headers"] else {})} if args.url else
                 {"command": args.argv[0], "args": args.argv[1:], **({"env": pairs["env"]} if pairs["env"] else {}),
                  **({"persistent": True} if getattr(args, "persistent", False) else {})})
+        description = " ".join((args.description or "").split())
+        if description:
+            spec["description"] = description
         session.save_setting("mcp_servers", {**raw, args.server: spec})
         print(f"Added {args.server}: {mcp.describe(spec)}\nNew sessions are told about it; "
               f"`freehand mcp tools {args.server}` checks that it answers.")
@@ -1273,6 +1292,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", help="--request: write to this file instead of stdout")
     p.set_defaults(func=cmd_trace)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
+    sub.add_parser("capabilities", help="what a session here is told about this installation").set_defaults(
+        func=cmd_capabilities)
     p = sub.add_parser("mcp", help="MCP servers: list, add, remove; `tools` and `call` reach one from a command")
     p.set_defaults(func=cmd_mcp)
     m = p.add_subparsers(dest="action")
@@ -1280,6 +1301,7 @@ def main(argv: list[str] | None = None) -> int:
     a = m.add_parser("add", help="add a server: `add NAME -- COMMAND [ARGS...]` or `add NAME --url URL`")
     a.add_argument("server", metavar="NAME")
     a.add_argument("--url", help="a server reached over HTTP")
+    a.add_argument("--description", metavar="TEXT", help="one line on what the server is for; sessions are told it")
     a.add_argument("--header", action="append", default=[], metavar="NAME=VALUE",
                    help="a header for --url; ${VAR} is taken from the environment at each call")
     a.add_argument("--env", action="append", default=[], metavar="NAME=VALUE",

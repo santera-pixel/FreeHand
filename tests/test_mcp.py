@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import threading
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -68,6 +69,78 @@ def test_a_server_is_added_listed_and_removed_in_config_json(stdio_server, capsy
     assert cli.main(["mcp", "add", "bad name", "--url", "http://x"]) == 2
     assert cli.main(["mcp", "remove", "files"]) == 0 and session.load_settings()["mcp_servers"] == {}
     assert cli.main(["mcp", "tools", "files"]) == 2 and "No MCP server is called 'files'" in capsys.readouterr().err
+
+
+def test_a_description_is_kept_shown_and_given_to_the_session(capsys, tmp_path):
+    assert cli.main(["mcp", "add", "files", "--url", "http://x",
+                     "--description", "  Reads   the  project. "]) == 0
+    assert session.load_settings()["mcp_servers"]["files"]["description"] == "Reads the project."
+    assert cli.main(["mcp"]) == 0
+    assert "files  http://x  Reads the project." in capsys.readouterr().out
+    assert "- MCP files: Reads the project." in session.capabilities(tmp_path)
+
+
+def test_a_card_with_no_front_matter_or_a_broken_one_still_lists(tmp_path):
+    home = session.auth.home()
+    (home / "plugins").mkdir(parents=True)
+    (home / "plugins" / "loose.md").write_text("just a note, no front matter", encoding="utf-8")
+    (home / "plugins" / "half.md").write_text("""---
+kind: CLI
+---""", encoding="utf-8")
+    caps = session.capabilities(tmp_path)
+    assert "- module loose" in caps and "- CLI half" in caps
+
+
+def test_a_card_saved_with_a_byte_order_mark_still_opens_with_a_fence(tmp_path):
+    home = session.auth.home()
+    (home / "plugins").mkdir(parents=True)
+    card = "---" + chr(10) + "name: shot" + chr(10) + "kind: cli" + chr(10) + "description: Shoots." + chr(10) + "---"
+    (home / "plugins" / "shot.md").write_bytes(bytes([0xEF, 0xBB, 0xBF]) + card.encode("utf-8"))
+    assert "- CLI shot: Shoots." in session.capabilities(tmp_path)
+
+
+def test_a_card_for_a_server_that_is_not_configured_is_left_out(tmp_path):
+    home = session.auth.home()
+    (home / "plugins").mkdir(parents=True)
+    (home / "plugins" / "gone.md").write_text("""---
+name: gone
+kind: MCP
+description: A server that was removed.
+---""", encoding="utf-8")
+    assert "gone" not in session.capabilities(tmp_path)
+
+
+def test_a_project_skill_is_listed_only_in_a_trusted_folder(tmp_path):
+    work = tmp_path / "repo"
+    skill = work / ".agents" / "skills" / "deploy"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("""---
+name: deploy
+description: Ships this repo.
+disable-model-invocation: true
+---""", encoding="utf-8")
+    assert "deploy" not in session.capabilities(work, project=False)
+    assert "- skill deploy: Ships this repo." in session.capabilities(work, project=True)
+
+
+
+def test_an_unreadable_card_does_not_stop_a_session(tmp_path, monkeypatch):
+    home = session.auth.home()
+    folder = home / "plugins"
+    folder.mkdir(parents=True)
+    (folder / "locked.md").write_text("""---
+name: locked
+---""", encoding="utf-8")
+    real = Path.read_text
+
+    def guard(self, *a, **k):
+        if self.name == "locked.md":
+            raise PermissionError("locked")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", guard)
+    assert "locked" not in session.capabilities(tmp_path)
+
 
 
 def test_tools_are_listed_and_called_over_standard_input_and_output(stdio_server, capsys, monkeypatch):
@@ -166,13 +239,103 @@ def test_a_tool_s_image_is_saved_and_its_path_is_what_the_model_gets(tmp_path):
     assert mcp.result_text({"content": [], "structuredContent": {"n": 1}}) == '{\n "n": 1\n}'
 
 
-def test_a_session_is_told_the_servers_names_and_how_bash_reaches_them(tmp_path):
-    assert "<mcp_servers>" not in session.context_block(tmp_path)             # none set up: nothing is added
-    session.save_setting("mcp_servers", {"files": {"command": "x"}, "docs": {"url": "http://y"}, "broken": {}})
-    block = session.context_block(tmp_path)
-    assert "<mcp_servers>" in block and "\n- files\n- docs\n</mcp_servers>" in block and "broken" not in block
+def test_a_session_is_told_the_servers_of_its_own_host(tmp_path):
+    # The person's servers are in the system prompt (capabilities); a host that brings extras says so here.
+    assert "<mcp_servers>" not in session.context_block(tmp_path)
+    block = session.context_block(tmp_path, mcp_names=["files", "docs"])
+    assert "- files" in block.splitlines() and "- docs" in block.splitlines()
     assert f"`{session.own_command()} mcp call <server> <tool> '<JSON arguments>'`" in block
-    assert "<mcp_servers>" in session.context_block(tmp_path, project=False)  # the person's own, whatever the folder
+
+
+def test_capabilities_name_each_server_with_what_it_is_for(tmp_path):
+    assert session.capabilities(tmp_path) == ""                  # nothing installed: nothing is added
+    session.save_setting("mcp_servers", {"files": {"command": "x", "description": "Reads the project."},
+                                         "docs": {"url": "http://y"}, "broken": {}})
+    caps = session.capabilities(tmp_path)
+    assert "<capabilities>" in caps and "- MCP files: Reads the project." in caps and "- MCP docs" in caps
+    assert "broken" not in caps
+    assert f"`{session.own_command()} mcp tools <server>`" in caps
+    assert f"`{session.own_command()} mcp call <server> <tool> '<JSON arguments>'`" in caps
+
+
+def test_a_card_and_a_slash_skill_are_known_without_an_agents_md(tmp_path):
+    home = session.auth.home()
+    (home / "plugins").mkdir(parents=True)
+    (home / "plugins" / "shot.md").write_text(
+        """---
+name: shot
+kind: CLI
+description: Screenshots a page.
+---""", encoding="utf-8")
+    skill = home / "skills" / "away"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("""---
+name: away
+description: Works while the person is out.
+disable-model-invocation: true
+---""", encoding="utf-8")
+    caps = session.capabilities(tmp_path)
+    assert "- CLI shot: Screenshots a page." in caps
+    assert "- skill away: Works while the person is out." in caps
+
+
+def test_the_capabilities_command_says_when_there_is_nothing(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["capabilities"]) == 0
+    assert "Nothing beyond bash" in capsys.readouterr().out
+
+
+
+def test_the_capabilities_command_shows_what_a_session_is_told(tmp_path, capsys, monkeypatch):
+    home = session.auth.home()
+    (home / "plugins").mkdir(parents=True)
+    (home / "plugins" / "shot.md").write_text("""---
+name: shot
+kind: CLI
+description: Screenshots a page.
+---""", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["capabilities"]) == 0
+    assert "- CLI shot: Screenshots a page." in capsys.readouterr().out
+
+
+
+def test_a_resumed_session_learns_a_module_installed_since_it_began(tmp_path):
+    home = session.auth.home()
+    (home / "plugins").mkdir(parents=True)
+    work = tmp_path / "work"
+    work.mkdir()
+    d = session.create(work, interactive=True)
+    assert "<capabilities>" not in (d / "prompt.md").read_text(encoding="utf-8")
+    (home / "plugins" / "shot.md").write_text("""---
+name: shot
+kind: CLI
+description: Screenshots a page.
+---""", encoding="utf-8")
+    assert session.refresh_capabilities(d, work) is True
+    text = (d / "prompt.md").read_text(encoding="utf-8")
+    assert "- CLI shot: Screenshots a page." in text and text.count("<capabilities>") == 1
+    assert session.refresh_capabilities(d, work) is False            # nothing changed: no reload
+    (home / "plugins" / "shot.md").unlink()
+    assert session.refresh_capabilities(d, work) is True
+    assert "<capabilities>" not in (d / "prompt.md").read_text(encoding="utf-8")
+
+
+
+def test_the_session_prompt_carries_the_capabilities_so_a_resume_keeps_them(tmp_path):
+    home = session.auth.home()
+    (home / "plugins").mkdir(parents=True)
+    (home / "plugins" / "shot.md").write_text(
+        """---
+name: shot
+kind: CLI
+description: Screenshots a page.
+---""", encoding="utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    d = session.create(work, interactive=True)
+    assert "- CLI shot: Screenshots a page." in (d / "prompt.md").read_text(encoding="utf-8")
+
 
 
 def test_the_model_reaches_a_server_with_a_command(stdio_server, tmp_path):
@@ -191,8 +354,9 @@ def test_the_model_reaches_a_server_with_a_command(stdio_server, tmp_path):
         ctl.worker.join(60)
     finally:
         srv.close()
+    assert "- MCP files" in srv.requests[0]["instructions"]      # the system prompt, which survives a resume
     first = srv.requests[0]["input"][0]["content"][0]["text"]
-    assert "<mcp_servers>" in first and "\n- files\n" in first
+    assert "<environment>" in first and "<mcp_servers>" not in first
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]          # no tool was added
     output = next(i["output"] for i in srv.requests[1]["input"] if i.get("type") == "function_call_output")
     assert output.startswith("from the model | roots: -32601 | token: secret-1\n[exit 0")
