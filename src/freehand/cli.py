@@ -970,6 +970,29 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_see(args: argparse.Namespace) -> int:
+    """Attach an image to the session transcript, so the model sees it on its next turn (`freehand see`)."""
+    from freehand import inputs, session
+
+    home = args.session or os.environ.get("FREEHAND_SESSION")
+    if not home:
+        print("freehand see: no session here; run it from the agent's bash tool or pass --session DIR.",
+              file=sys.stderr)
+        return 2
+    try:
+        limit = int(session.load_settings().get("image_max_bytes") or 4_000_000)
+    except (TypeError, ValueError):
+        limit = 4_000_000
+    try:
+        text, ok = inputs.attach_seen_images(Path(home) / "transcript.json", args.paths, cwd=Path.cwd(),
+                                             max_bytes=limit, detail=args.detail, info_only=args.info)
+    except (OSError, ValueError) as exc:
+        print(f"freehand see: {exc}", file=sys.stderr)
+        return 2
+    print(text)
+    return 0 if ok else 1
+
+
 def cmd_acp(args: argparse.Namespace) -> int:
     from freehand import acp
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
@@ -1402,6 +1425,14 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("arguments", nargs="?", default="{}")
     for x in (t, c):
         x.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server (default 120)")
+    p = sub.add_parser("see", help="attach an image to this session so the model sees it next turn")
+    p.add_argument("paths", metavar="PATH", nargs="+", help="image file(s) to attach")
+    p.add_argument("--info", action="store_true", help="report name, size and in-context state without attaching")
+    see_detail = p.add_mutually_exclusive_group()
+    see_detail.add_argument("--full", dest="detail", action="store_const", const="high", help="full detail (costlier)")
+    see_detail.add_argument("--low", dest="detail", action="store_const", const="low", help="cheap gist detail")
+    p.add_argument("--session", metavar="DIR", help="session directory (default: $FREEHAND_SESSION)")
+    p.set_defaults(func=cmd_see, detail=None)
     sub.add_parser("acp", help="ACP v1 agent over stdio for editors and other clients").set_defaults(func=cmd_acp)
     p = sub.add_parser("web", help="the interface in a browser window, served to this machine only")
     p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")

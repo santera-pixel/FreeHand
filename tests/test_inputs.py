@@ -1,6 +1,7 @@
 """@file completion, image paths in messages, and !command."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -10,6 +11,7 @@ from prompt_toolkit.document import Document
 
 from fakes import FakeResponses, say
 from freehand import inputs, session
+from freehand.runtime.agent import viewed_images
 from repl_driver import Driver, wait_until
 
 # A backslash is part of a file's name on POSIX and always a separator on Windows; WSL is Linux.
@@ -329,3 +331,89 @@ def test_enter_completes_an_inline_skill_without_sending_the_message(tmp_path, i
         drv.quit()
     finally:
         srv.close()
+def _see_png(width, height, tag=b"x" * 16):
+    return (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + width.to_bytes(4, "big") + height.to_bytes(4, "big") + tag)
+
+
+def _see_transcript(tmp_path, items=None):
+    folder = tmp_path / "sess"
+    folder.mkdir(exist_ok=True)
+    path = folder / "transcript.json"
+    path.write_text(json.dumps({"items": items or []}), encoding="utf-8")
+    return path
+
+
+def _see_items(path):
+    return json.loads(path.read_text(encoding="utf-8"))["items"]
+
+
+def _see_parts(items):
+    return [part for item in items for part in item.get("content") or []
+            if isinstance(part, dict) and part.get("type") in ("input_image", "image", "image_url")]
+
+
+def test_see_attaches_an_image_once_and_then_reports_it_already_there(tmp_path):
+    (tmp_path / "shot.png").write_bytes(_see_png(1400, 954))
+    transcript = _see_transcript(tmp_path)
+    text, ok = inputs.attach_seen_images(transcript, ["shot.png"], cwd=tmp_path)
+    assert ok and "in context at" in text
+    items = _see_items(transcript)
+    assert viewed_images([], items) == [{"kb": 0, "w": 1400, "h": 954}]
+    before = transcript.read_text(encoding="utf-8")
+    text, ok = inputs.attach_seen_images(transcript, ["shot.png"], cwd=tmp_path)
+    assert ok and "already in context" in text
+    assert transcript.read_text(encoding="utf-8") == before
+
+
+def test_see_swaps_a_newer_same_named_image_in_place(tmp_path):
+    image = tmp_path / "shot.png"
+    image.write_bytes(_see_png(800, 600, b"v1" * 16))
+    transcript = _see_transcript(tmp_path)
+    inputs.attach_seen_images(transcript, ["shot.png"], cwd=tmp_path)
+    image.write_bytes(_see_png(900, 700, b"v2" * 16))
+    text, ok = inputs.attach_seen_images(transcript, ["shot.png"], cwd=tmp_path)
+    assert ok and "updated in context" in text
+    items = _see_items(transcript)
+    assert len(items) == 1
+    assert transcript.read_text(encoding="utf-8").count("data:image/png") == 1
+    assert viewed_images([], items) == [{"kb": 0, "w": 900, "h": 700}]
+
+
+def test_see_starts_a_large_photo_at_low_detail_and_upgrades_in_place(tmp_path):
+    (tmp_path / "photo_4021.png").write_bytes(_see_png(2000, 1000))
+    transcript = _see_transcript(tmp_path)
+    inputs.attach_seen_images(transcript, ["photo_4021.png"], cwd=tmp_path)
+    assert _see_parts(_see_items(transcript))[0]["detail"] == "low"
+    text, ok = inputs.attach_seen_images(transcript, ["photo_4021.png"], cwd=tmp_path, detail="high")
+    assert ok and "in context at high" in text
+    parts = _see_parts(_see_items(transcript))
+    assert len(parts) == 1 and parts[0]["detail"] == "high"
+
+
+def test_see_keeps_full_detail_for_a_texty_name(tmp_path):
+    (tmp_path / "screenshot_ui.png").write_bytes(_see_png(2000, 1200))
+    transcript = _see_transcript(tmp_path)
+    inputs.attach_seen_images(transcript, ["screenshot_ui.png"], cwd=tmp_path)
+    assert _see_parts(_see_items(transcript))[0]["detail"] == "auto"
+
+
+def test_see_info_reports_the_name_and_size_without_attaching(tmp_path):
+    (tmp_path / "frame_001.png").write_bytes(_see_png(1400, 954))
+    (tmp_path / "frame_002.png").write_bytes(_see_png(1400, 954))
+    transcript = _see_transcript(tmp_path)
+    before = transcript.read_text(encoding="utf-8")
+    text, ok = inputs.attach_seen_images(transcript, ["frame_001.png"], cwd=tmp_path, info_only=True)
+    assert ok and "1400x954" in text and "new" in text and "sequence of 2" in text
+    assert transcript.read_text(encoding="utf-8") == before
+
+
+def test_see_skips_missing_non_image_and_too_large_files(tmp_path):
+    (tmp_path / "notes.txt").write_text("hello", encoding="utf-8")
+    (tmp_path / "big.png").write_bytes(_see_png(10, 10))
+    transcript = _see_transcript(tmp_path)
+    before = transcript.read_text(encoding="utf-8")
+    text, ok = inputs.attach_seen_images(transcript, ["nope.png", "notes.txt"], cwd=tmp_path)
+    assert not ok and "not found" in text and "not a png" in text
+    text, ok = inputs.attach_seen_images(transcript, ["big.png"], cwd=tmp_path, max_bytes=10)
+    assert not ok and "too large" in text
+    assert transcript.read_text(encoding="utf-8") == before
