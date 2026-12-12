@@ -1,6 +1,7 @@
 """What the person types: slash-command and @file completion, image paths in a message, and `!command`."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -15,7 +16,7 @@ from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import FileHistory
 
 from freehand.runtime import osutil
-from freehand.runtime.agent import image_part, truncate_middle
+from freehand.runtime.agent import IMAGE_TOKENS_EST, image_part, image_payload, image_size, truncate_middle, write_json
 from freehand.session import GIT
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", "dist", "build",
@@ -208,6 +209,144 @@ def find_images(text: str, cwd: Path, max_bytes: int = 4_000_000) -> tuple[list[
         else:
             problems.append(f"{path} was not attached ({'too large' if len(data) > max_bytes else 'not a valid image'})")
     return images, problems
+
+
+SEE_TEXTY = {"screenshot", "screen", "diagram", "chart", "graph", "plot", "table", "doc", "document", "page", "text",
+             "ocr", "scan", "map", "plan", "blueprint", "ui", "code", "interface", "window", "dashboard"}
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def _see_detail(path: Path, size: dict[str, int], detail: str | None) -> str:
+    """Detail for seeing *path*: an explicit choice wins, a texty name keeps full detail, and anything else large
+    starts cheap — escalating is one more `see --full`, which swaps the part in place at the same context cost."""
+    if detail:
+        return detail
+    words = set(re.split(r"[^a-z0-9]+", path.stem.lower())) - {""}
+    if words & SEE_TEXTY or max(size.get("w", 0), size.get("h", 0)) < 1024:
+        return "auto"
+    return "low"
+
+
+def _see_sequence(path: Path) -> int:
+    m = re.match(r"^(.*?)(\d+)(\D*)$", path.stem)
+    if not m:
+        return 0
+    siblings = [p for p in path.parent.glob(m.group(1) + "*" + m.group(3) + ".*") if p.suffix.lower() in IMAGE_EXTS]
+    return len(siblings) if len(siblings) > 1 else 0
+
+
+def _see_context(items: list[dict[str, Any]]) -> tuple[dict[str, tuple[int, int, str]], dict[str, int]]:
+    """Images already in a transcript by data URL, and items labelled with a bare file name by that name."""
+    by_payload: dict[str, tuple[int, int, str]] = {}
+    by_label: dict[str, int] = {}
+    for i, item in enumerate(items):
+        content = item.get("content")
+        if not isinstance(content, list):
+            continue
+        for j, part in enumerate(content):
+            if not isinstance(part, dict):
+                continue
+            payload = image_payload(part)
+            if payload.startswith("data:") and payload not in by_payload:
+                url = part.get("image_url")
+                detail = str(part.get("detail") or (url.get("detail") if isinstance(url, dict) else None) or "auto")
+                by_payload[payload] = (i, j, detail)
+            if part.get("type") in ("text", "input_text", None) and isinstance(part.get("text"), str):
+                by_label.setdefault(part["text"].strip(), i)
+    return by_payload, by_label
+
+
+def _see_set_detail(part: dict[str, Any], detail: str) -> None:
+    url = part.get("image_url")
+    if isinstance(url, dict):
+        url["detail"] = detail
+    elif part.get("type") == "input_image":
+        part["detail"] = detail
+
+
+def attach_seen_images(transcript_path: Path, raw_paths: Iterable[str], *, cwd: Path, max_bytes: int = 4_000_000,
+                       detail: str | None = None, info_only: bool = False) -> tuple[str, bool]:
+    """Attach images to a session transcript so the model sees them next turn (`freehand see`), or only report them.
+
+    The name is looked at first: a file already in context is not sent again, a newer file with the same name swaps
+    the old part in place instead of piling up, and a large non-text image starts at low detail. Returns a summary
+    line per path and whether every path was fine. The transcript is written atomically, and only when it changed."""
+    doc = json.loads(transcript_path.read_text(encoding="utf-8"))
+    items = doc["items"] if isinstance(doc, dict) else doc
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ValueError("expected a transcript with an items list")
+    by_payload, by_label = _see_context(items)
+    notes: list[str] = []
+    pending: list[tuple[str, dict[str, Any]]] = []
+    changed = False
+    ok = True
+    for raw in raw_paths:
+        path = existing(raw, cwd)
+        if path is None:
+            notes.append(f"{raw}: not found")
+            ok = False
+            continue
+        name = path.name
+        size_bytes = path.stat().st_size
+        if size_bytes > max_bytes:
+            notes.append(f"{name}: too large ({size_bytes // (1024 * 1024)}MB, limit {max_bytes // (1024 * 1024)}MB)")
+            ok = False
+            continue
+        part = image_part(path.read_bytes())
+        if not part:
+            notes.append(f"{name}: not a png/jpg/gif/webp image")
+            ok = False
+            continue
+        payload = str(part["image_url"])
+        dims = image_size(payload)
+        chosen = _see_detail(path, dims, detail)
+        where = f"{dims['w']}x{dims['h']}" if dims.get("w") else "size unknown"
+        if payload in by_payload and (info_only or by_payload[payload][2] == chosen):
+            state = f"in context at {by_payload[payload][2]}" if info_only else "already in context"
+            notes.append(f"{name}: {where}, {state}")
+            continue
+        if info_only:
+            seq = _see_sequence(path)
+            est = "~85tok" if chosen == "low" else f"~{IMAGE_TOKENS_EST}tok"
+            state = "newer version of an in-context image" if name in by_label else "new"
+            notes.append(f"{name}: {where}, {size_bytes // 1024}KB, {state}, detail {chosen} ({est})"
+                         + (f", sequence of {seq}" if seq else ""))
+            continue
+        if payload in by_payload:                     # same bytes, a different detail asked for: upgrade in place
+            i, j, _ = by_payload[payload]
+            _see_set_detail(items[i]["content"][j], chosen)
+            by_payload[payload] = (i, j, chosen)
+            changed = True
+            notes.append(f"{name}: in context at {chosen}")
+            continue
+        part["detail"] = chosen
+        target = by_label.get(name)
+        if target is not None and any(isinstance(o, dict) and image_payload(o).startswith("data:")
+                                      for o in items[target]["content"]):
+            kept: list[dict[str, Any]] = []
+            placed = False
+            for old in items[target]["content"]:
+                if isinstance(old, dict) and image_payload(old).startswith("data:"):
+                    if not placed:
+                        kept.append(part)
+                        placed = True
+                else:
+                    kept.append(old)
+            items[target]["content"] = kept
+            by_payload[payload] = (target, kept.index(part), chosen)
+            changed = True
+            notes.append(f"{name}: updated in context at {chosen}")
+            continue
+        by_payload[payload] = (len(items), -1, chosen)
+        pending.append((name, part))
+        changed = True
+        notes.append(f"{name}: in context at {chosen}")
+    if pending:
+        label = "; ".join(name for name, _ in pending)[:400]
+        items.append({"role": "user", "content": [{"type": "input_text", "text": label}, *[p for _, p in pending]]})
+    if changed:
+        write_json(transcript_path, doc)
+    return "; ".join(notes), ok
 
 
 def clipboard_image() -> bytes | None:
