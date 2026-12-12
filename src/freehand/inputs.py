@@ -348,7 +348,9 @@ def attach_seen_images(transcript_path: Path, raw_paths: Iterable[str], *, cwd: 
         notes.append(f"{name}: in context at {chosen}")
     if pending:
         label = "; ".join(name for name, _ in pending)[:400]
-        items.append({"role": "user", "content": [{"type": "input_text", "text": label}, *[p for _, p in pending]]})
+        # A plain text part, not input_text: strict Chat gateways refuse the Responses spelling, and every
+        # provider conversion accepts "text" (Responses and Anthropic both translate it; Chat sends it as-is).
+        items.append({"role": "user", "content": [{"type": "text", "text": label}, *[p for _, p in pending]]})
     if changed:
         write_json(transcript_path, doc)
     return "; ".join(notes), ok
