@@ -1239,26 +1239,5 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
 
 
 def own_command() -> str:
-    """How a command the model runs reaches this Freehand: `freehand` when that name on PATH is this installation,
-    else this interpreter (a source checkout, or a PATH without the installation's directory). The desktop app's
-    bundled CLI is the program itself, not a Python that takes `-m`."""
-    import shlex
-    import shutil
-    import sys
-    found = shutil.which("freehand")
-    def _same(a: Path, b: Path) -> bool:
-        return os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))
-    exe_dir = Path(sys.executable).resolve().parent
-    if found:
-        found_dir = Path(found).resolve().parent
-        # Commands run in `bash -lc`, a login shell: a venv that only this process's PATH knows (uv run) is not on
-        # its PATH, so the bare name would be one the model cannot run.
-        venv = os.environ.get("VIRTUAL_ENV")
-        venv_bin = Path(venv) / ("Scripts" if osutil.WINDOWS else "bin") if venv else None
-        only_in_venv = venv_bin is not None and _same(found_dir, venv_bin)
-        if not only_in_venv and (_same(found_dir, exe_dir) or (
-                osutil.WINDOWS and _same(found_dir, exe_dir / "Scripts"))):
-            return "freehand"
-    if getattr(sys, "frozen", False):
-        return shlex.quote(sys.executable)
-    return f"{shlex.quote(sys.executable)} -m freehand"
+    """How a command the model runs reaches this Freehand; in runtime.osutil, so a bare runtime prompt can render it too."""
+    return osutil.own_command()

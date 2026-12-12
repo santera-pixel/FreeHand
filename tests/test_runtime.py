@@ -6,6 +6,7 @@ API key header, /v1 base URL, the templated transcript path and per-model pricin
 """
 from __future__ import annotations
 
+import os
 import base64
 import json
 import threading
@@ -118,6 +119,17 @@ def test_max_turns_resets_for_each_submission_without_restarting(tmp_path):
 
 
 # ---- Freehand changes ----------------------------------------------------------------------------------------------- #
+def test_path_including_puts_the_installation_first_without_duplicates(tmp_path):
+    mod = load_runtime(tmp_path / "s")
+    env = {"PATH": os.pathsep.join(["a", "b"])}
+    here = tmp_path.resolve()
+    out = mod._osutil.path_including(env, here, tmp_path)
+    parts = out["PATH"].split(os.pathsep)
+    assert parts[0] == str(here) and parts.count(str(here)) == 1 and parts[1:] == ["a", "b"]
+    assert env["PATH"] == os.pathsep.join(["a", "b"])                       # the caller's env is not mutated
+    assert mod._osutil.path_including(env, tmp_path / "missing")["PATH"] == env["PATH"]
+
+
 def test_prompt_names_the_real_transcript_path(tmp_path):
     srv = FakeResponses([[say("ok")]])
     try:
@@ -126,10 +138,10 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
     finally:
         srv.close()
     sent = srv.requests[0]["instructions"]
-    assert "{transcript_path}" not in sent and "{image_part}" not in sent
+    assert "{transcript_path}" not in sent and "{image_part}" not in sent and "{see_command}" not in sent
     assert f"Your editable context is stored in {h / 'transcript.json'}." in sent
-    assert (f"so you can stay more focused and do better work. To view an image, run `freehand see PATH` in bash "
-            f"and you will see it on the next turn;") in sent
+    assert "To view an image, run `" in sent and "see PATH` in bash and you will see it on the next turn" in sent
+    assert "--info" in sent
     assert "Tool: bash." in sent and "finish" not in sent
     assert "When the task is done, reply without calling a tool" in sent
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]

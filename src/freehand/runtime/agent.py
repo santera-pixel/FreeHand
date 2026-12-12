@@ -360,6 +360,14 @@ def src_hash(src: Path) -> str:
     return h.hexdigest()
 
 
+def see_command() -> str:
+    """The command that attaches an image for the next turn, through this installation however `freehand` resolves."""
+    try:
+        return _osutil.own_command() + " see PATH"
+    except Exception:                                  # noqa: BLE001
+        return "freehand see PATH"
+
+
 def image_part(data: bytes) -> dict[str, Any] | None:
     """An input_image part for *data*, or None when it is not a png/jpeg/gif/webp image."""
     mime = image_mime(data)
@@ -939,8 +947,10 @@ class Agent:
             p.write_bytes(raw)
         # The prompt names the transcript by its real path, wherever this session lives, and an image in the words of
         # the API whose format transcript.json is in.
-        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
-                       .replace("{image_part}", self.provider.image_part))
+        text = raw.decode("utf-8").replace("\r\n", "\n")
+        self.prompt = (text.replace("{transcript_path}", str(self.h / "transcript.json"))
+                       .replace("{image_part}", self.provider.image_part)
+                       .replace("{see_command}", see_command()))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
 
@@ -1601,6 +1611,8 @@ class Agent:
         outfile = self.out_path(k)
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
         env["FREEHAND_SESSION"] = str(self.h)
+        exe_dir = Path(sys.executable).resolve().parent
+        env = _osutil.path_including(env, exe_dir, exe_dir / "Scripts")
         if self.pre_bash_hook:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
