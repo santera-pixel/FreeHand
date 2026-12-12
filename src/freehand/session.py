@@ -1190,25 +1190,5 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
 
 
 def own_command() -> str:
-    """How a command the model runs reaches this Freehand: `freehand` when that name on PATH is this installation,
-    else this interpreter (a source checkout, or a PATH without the installation's directory). The desktop app's
-    bundled CLI is the program itself, not a Python that takes `-m`."""
-    import shutil
-    import sys
-    found = shutil.which("freehand")
-    exe_dir = Path(sys.executable).resolve().parent
-    if found:
-        found_dir = Path(found).resolve().parent
-        # Commands run in `bash -lc`, a login shell: a venv that only this process's PATH knows (uv run) is not on
-        # its PATH, so the bare name would be one the model cannot run.
-        venv = os.environ.get("VIRTUAL_ENV")
-        venv_bin = Path(venv) / ("Scripts" if osutil.IS_WINDOWS else "bin") if venv else None
-        only_in_venv = venv_bin is not None and osutil.same_path(found_dir, venv_bin)
-        if not only_in_venv and (osutil.same_path(found_dir, exe_dir) or (
-                osutil.IS_WINDOWS and osutil.same_path(found_dir, exe_dir / "Scripts"))):
-            return "freehand"
-    quoted = osutil.quote_shell_arg(sys.executable)
-    if getattr(sys, "frozen", False):
-        return quoted
-    # The "&" call operator is PowerShell syntax; Windows also runs Git's bash, where it means "background".
-    return f"& {quoted} -m freehand" if osutil.shell_is_powershell() else f"{quoted} -m freehand"
+    """How a command the model runs reaches this Freehand; in runtime.osutil, so a bare runtime prompt can render it too."""
+    return osutil.own_command()
