@@ -14,10 +14,13 @@ edit cannot reach. Prefer those routes first.
 - `freehand cua apps`, then `freehand cua windows --app APP`, then `freehand cua see --app APP --window WIN --ax`.
   `see` attaches the screenshot to this conversation the same way `freehand see` does.
 - Act with `freehand cua run --obs OBS - <<'JSON' ... JSON`. Use coordinates from the latest observation image (or
-  element ids from its `--ax` tree). End every batch with `{"observe": {}}`; act on what the new screenshot shows,
-  not on memory. If a step fails, read the error and the attached state, then observe again.
-- A missing grant (`APP_NOT_GRANTED`) is the person's decision. Ask them to run `freehand computer-use allow APP`
-  in their own terminal. Do not try to grant it yourself or bypass it with a script.
+  element ids from its `--ax` tree). A run observes and attaches the final screenshot automatically unless
+  `--no-observe` is passed; add `"observe"` mid-batch when you need fresh coordinates or element ids. Act on what
+  the new screenshot shows, not on memory. If a step fails, read the error and the attached state, then observe again.
+- The first use of an unapproved app may open one native approval dialog for the whole task; the command waits for
+  the person's answer and then continues. Do not retry while it is open. A missing grant (`APP_NOT_GRANTED`) is the
+  person's decision: ask them to approve it or run `freehand computer-use allow APP` in their own terminal. Never try
+  to grant it yourself or bypass it with a script.
 
 ## Working alongside the person
 

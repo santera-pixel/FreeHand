@@ -123,7 +123,9 @@ def test_see_attaches_through_freehand_see_and_reuses_the_same_image_name(tmp_pa
 
 
 def _obs_direct(drv, cfg, window="win_a1", ax=True):
-    win = next(w for w in drv.list_windows("app_calc") if w["win_ref"] == window)
+    app_ref = "app_note" if window == "win_n1" else "app_calc"
+    win = next(w for w in drv.list_windows(app_ref) if w["win_ref"] == window)
+    service.ensure_allowed(drv, cfg, win)
     rec, _note = service.do_observe(drv, win, cfg, ax=ax, attach=False)
     return rec
 
@@ -295,3 +297,71 @@ def test_ledger_records_failures_without_typed_text(monkeypatch, capsys):
     assert "hunter2" not in ledger
     failed = [json.loads(line) for line in ledger.splitlines() if json.loads(line).get("ok") is False]
     assert failed and failed[-1]["code"] == "SYSTEM_INPUT_BLOCKED"
+
+
+def enable_only(monkeypatch, capsys, *flags):
+    monkeypatch.setattr(sys, "stdin", TTY())
+    assert cli.main(["computer-use", "enable", *flags]) == 0
+    capsys.readouterr()
+
+
+def test_one_task_approval_covers_later_apps_and_system_input_without_more_dialogs(tmp_path, monkeypatch, capsys):
+    enable_only(monkeypatch, capsys)
+    make_session(tmp_path, monkeypatch, "task-1")
+    drv = shared(monkeypatch)
+    drv.consent_response = {"choice": "allow", "allow_all": True, "system_input": True, "remember": False}
+    rec = _obs_direct(drv, state.load_config())
+    assert "e1" in rec["elements"] and len([k for k, _ in drv.calls if k == "consent"]) == 1
+    token = state.get_session_token()
+    assert token and token["apps"] == "all" and token["system_input"] is True
+    assert state.load_config()["grants"] == []                 # not remembered across tasks
+    # a second app inside the same task needs no dialog and system input needs no second approval
+    other = _obs_direct(drv, state.load_config(), window="win_n1")
+    assert other["app_ref"] == "app_note"
+    note_window = next(w for w in drv.list_windows("app_note") if w["win_ref"] == "win_n1")
+    assert note_window["foreground"] is False
+    drv.windows["win_n1"]["foreground"] = True
+    other = _obs_direct(drv, state.load_config(), window="win_n1")
+    rc, lines = service.run_actions(other["obs_id"], [{"click": [10, 10], "route": "system"}], attach=False)
+    assert rc == 0 and "ok click system" in lines[0]
+    assert len([k for k, _ in drv.calls if k == "consent"]) == 1
+    # disabling the capability clears the task approval
+    monkeypatch.setattr(sys, "stdin", TTY())
+    assert cli.main(["computer-use", "disable"]) == 0
+    assert state.get_session_token() is None
+
+
+def test_denying_or_not_remembering_keeps_the_task_scoped(tmp_path, monkeypatch, capsys):
+    enable_only(monkeypatch, capsys)
+    make_session(tmp_path, monkeypatch, "task-2")
+    drv = shared(monkeypatch)
+    drv.consent_response = {"choice": "allow", "allow_all": False, "system_input": False, "remember": True}
+    _obs_direct(drv, state.load_config())
+    token = state.get_session_token()
+    assert token["apps"] != "all" and token["identities"] == ["C:/Windows/calc.exe"]
+    assert state.load_config()["grants"][0]["identity"] == "C:/Windows/calc.exe"
+    # another app triggers one more dialog because the person chose only this app, and remembering saves it
+    _obs_direct(drv, state.load_config(), window="win_n1")
+    assert len([k for k, _ in drv.calls if k == "consent"]) == 2
+    assert {g["identity"] for g in state.load_config()["grants"]} == {"C:/Windows/calc.exe", "C:/Windows/notepad.exe"}
+
+
+def test_run_actions_batches_consecutive_actions_and_auto_observes(tmp_path, monkeypatch, capsys):
+    enable(monkeypatch, capsys)
+    make_session(tmp_path, monkeypatch)
+    drv = shared(monkeypatch)
+    batches = []
+    original = drv.dispatch_batch
+
+    def record(win, steps):
+        batches.append([s["action"] for s in steps])
+        return original(win, steps)
+
+    drv.dispatch_batch = record
+    rec = _obs_direct(drv, state.load_config())
+    rc, lines = service.run_actions(rec["obs_id"], [{"click": [10, 10]}, {"type": "hi"}, {"key": "enter"}],
+                                    attach=False, auto_observe=True)
+    assert rc == 0 and len(lines) == 4
+    assert lines[3].startswith("4 ok observe 320x200 -> obs_")
+    assert batches == [["click", "type", "key"]]             # one batch for all direct actions
+    assert [d["action"] for k, d in drv.calls if k == "dispatch"] == ["click", "type", "key"]

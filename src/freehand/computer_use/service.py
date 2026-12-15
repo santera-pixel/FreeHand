@@ -58,10 +58,33 @@ def resolve_window(drv: Any, cfg: dict[str, Any], app_ref: str, win_ref: str) ->
     win = next((w for w in windows if w.get("win_ref") == win_ref), None)
     if win is None:
         raise CuaError("WINDOW_NOT_FOUND", "no window " + win_ref + " in " + app_ref + "; run `freehand cua windows --app " + app_ref + "`")
-    if not state.is_granted(cfg, win):
-        raise CuaError("APP_NOT_GRANTED", app_ref + " (" + str(win.get("app") or "") + ") is not approved. "
-                       "Ask the person to run: freehand computer-use allow " + app_ref)
+    ensure_allowed(drv, cfg, win)
     return win
+
+
+def ensure_allowed(drv: Any, cfg: dict[str, Any], app: dict[str, Any]) -> None:
+    """Saved grant, live task approval, or one native task dialog on first use."""
+    if state.is_allowed(cfg, app):
+        return
+    info = dict(app)
+    info["session"] = state.owner()
+    decision: Any = None
+    try:
+        if hasattr(drv, "consent"):
+            decision = drv.consent(info)
+    except DriverError as exc:
+        raise CuaError(exc.code, exc.message) from None
+    if isinstance(decision, dict) and decision.get("choice") == "allow":
+        allow_all = bool(decision.get("allow_all", True))
+        system_input = bool(decision.get("system_input", False))
+        remember = bool(decision.get("remember", False))
+        state.grant_session(app, allow_all=allow_all, system_input=system_input, remember=remember)
+        state.log_event("consent", app=app.get("app_ref", ""), identity=str(app.get("identity", "")),
+                        allow_all=allow_all, system_input=system_input, remember=remember, scope="task")
+        return
+    ref = str(app.get("app_ref") or "")
+    raise CuaError("APP_NOT_GRANTED", ref + " (" + str(app.get("app") or "") + ") is not approved. "
+                   "Ask the person to approve it in the Computer Use dialog, or run: freehand computer-use allow " + ref)
 
 
 def parse_zoom(raw: str | None) -> list[int] | None:
@@ -300,8 +323,66 @@ def _win_from(obs: dict[str, Any]) -> dict[str, Any]:
     return {k: obs.get(k) for k in ("win_ref", "hwnd", "app_ref", "title", "app", "identity", "exe", "pid", "bounds")}
 
 
-def run_actions(obs_id: str, actions: Any, *, attach: bool = True, text_only: bool = False) -> tuple[int, list[str]]:
-    """Run an ordered action list against one observation. Stops at the first failure."""
+def _parts(action: Any) -> tuple[str, Any, dict[str, Any]]:
+    if not isinstance(action, dict) or not action:
+        raise _bad("each action must be an object with an action name")
+    names = [k for k in action if k not in ("space", "route")]
+    if len(names) != 1:
+        raise _bad("each action must have one action name, plus optional space/route fields")
+    name = names[0]
+    return name, action[name], {k: action[k] for k in ("space", "route") if k in action}
+
+
+def _error_tail(lines: list[str], drv: Any, win: dict[str, Any], cfg: dict[str, Any], attach: bool,
+                text_only: bool) -> None:
+    try:
+        fresh, note = do_observe(drv, win, cfg, ax=False, zoom=None, attach=attach, text_only=text_only)
+        lines.append("state after error: " + fresh["obs_id"] + "; " + note)
+    except Exception:  # noqa: BLE001 - the original error is the useful one
+        pass
+
+
+def _fail_at(lines: list[str], drv: Any, win: dict[str, Any], cfg: dict[str, Any], attach: bool, text_only: bool,
+             idx: int, total: int, action: str, exc: CuaError) -> tuple[int, list[str]]:
+    state.log_event("action", ok=False, action=action or "?", code=exc.code, error=exc.message[:300])
+    lines.append(str(idx) + " ERR " + exc.code + ": " + exc.message + "; run stopped; " + str(total - idx)
+                 + " action(s) not executed")
+    _error_tail(lines, drv, win, cfg, attach, text_only)
+    return 1, lines
+
+
+def _run_batch(drv: Any, win: dict[str, Any], cfg: dict[str, Any], batch: list[dict[str, Any]], lines: list[str],
+               total: int, attach: bool, text_only: bool) -> tuple[int, list[str]]:
+    steps = [{"action": m["action"], "args": m["args"]} for m in batch]
+    try:
+        results = drv.dispatch_batch(win, steps)
+    except DriverError as exc:
+        first = batch[0]
+        return _fail_at(lines, drv, win, cfg, attach, text_only, first["idx"], total, first["name"],
+                        CuaError(exc.code, exc.message))
+    if not isinstance(results, list):
+        results = []
+    for k, meta in enumerate(batch):
+        res = results[k] if k < len(results) else {"ok": False, "code": "DRIVER_ERROR",
+                                                   "message": "the driver returned no result for this action"}
+        if not isinstance(res, dict):
+            res = {"ok": False, "code": "DRIVER_ERROR", "message": "the driver returned a malformed result"}
+        if res.get("ok") is False or res.get("dispatched") is False:
+            exc = CuaError(str(res.get("code") or "DRIVER_ERROR"), str(res.get("message") or "the action failed"))
+            return _fail_at(lines, drv, win, cfg, attach, text_only, meta["idx"], total, meta["name"], exc)
+        ms = int(res.get("ms") or 0)
+        state.log_event("action", ok=True, action=meta["name"], route=meta["route"], ms=ms, **meta["redacted"])
+        lines.append(str(meta["idx"]) + " ok " + meta["name"] + " " + meta["route"] + " " + str(ms) + "ms")
+    return 0, lines
+
+
+def run_actions(obs_id: str, actions: Any, *, attach: bool = True, text_only: bool = False,
+                auto_observe: bool = False) -> tuple[int, list[str]]:
+    """Run an ordered action list against one observation. Stops at the first failure.
+
+    Consecutive direct actions are sent to the driver in one batch (one helper process); observe steps are
+    boundaries because they produce a new observation, element ids and coordinates.
+    """
     cfg = require_enabled()
     obs = state.get_observation(obs_id)
     if obs is None:
@@ -311,26 +392,62 @@ def run_actions(obs_id: str, actions: Any, *, attach: bool = True, text_only: bo
     limit = int(cfg.get("max_actions") or 24)
     if len(actions) > limit:
         raise CuaError("INVALID_ARGUMENT", "this run has " + str(len(actions)) + " actions; the limit is " + str(limit))
-    if not state.is_granted(cfg, obs):
-        raise CuaError("APP_NOT_GRANTED", obs["app_ref"] + " is not approved. Ask the person to run: freehand computer-use allow " + obs["app_ref"])
     drv = load_driver()
+    ensure_allowed(drv, cfg, obs)
     ok, lease = state.acquire_lease(cfg)
     if not ok:
         raise CuaError("DESKTOP_LEASED_BY", "another session holds the desktop lease: " + str(lease.get("owner")))
+    planned = list(actions)
+    if auto_observe:
+        last = planned[-1]
+        if not (isinstance(last, dict) and "observe" in last):
+            planned.append({"observe": {"attach": True}})
+    total = len(planned)
     win = _win_from(obs)
     lines: list[str] = []
-    for idx, action in enumerate(actions, 1):
-        name = ""
+    i = 0
+    while i < total:
+        idx = i + 1
+        pending: tuple[int, str, CuaError] | None = None
+        batch: list[dict[str, Any]] = []
+        while i < total:
+            b_idx = i + 1
+            try:
+                name, arg, siblings = _parts(planned[i])
+            except CuaError as exc:
+                pending = (b_idx, "?", exc)
+                break
+            if name in ("observe", "wait"):
+                break
+            try:
+                driver_action, driver_args, redacted = _prepare(obs, name, arg, siblings)
+                route = driver_args.get("route", "background")
+                if route == "system" and not state.system_input_allowed(cfg):
+                    raise CuaError("SYSTEM_INPUT_BLOCKED", "system mouse/keyboard input is not allowed for this task. "
+                                   "Ask the person to allow takeover in the Computer Use task dialog, or run "
+                                   "`freehand computer-use enable --system-input`.")
+                driver_args.update(_expect(obs))
+            except (CuaError, DriverError) as exc:
+                pending = (b_idx, name, exc if isinstance(exc, CuaError) else CuaError(exc.code, exc.message))
+                break
+            batch.append({"idx": b_idx, "name": name, "action": driver_action, "args": driver_args,
+                          "redacted": redacted, "route": route})
+            i += 1
+        if batch:
+            rc, lines = _run_batch(drv, win, cfg, batch, lines, total, attach, text_only)
+            if rc:
+                return rc, lines
+            continue
+        if pending is not None:
+            b_idx, b_name, exc = pending
+            return _fail_at(lines, drv, win, cfg, attach, text_only, b_idx, total, b_name, exc)
+        # observe or wait
         try:
-            if not isinstance(action, dict) or not action:
-                raise _bad("each action must be an object with an action name")
-            action_names = [k for k in action if k not in ("space", "route")]
-            if len(action_names) != 1:
-                raise _bad("each action must have one action name, plus optional space/route fields")
-            name = action_names[0]
-            arg = action[name]
-            siblings = {k: action[k] for k in ("space", "route") if k in action}
-            if name == "observe":
+            name, arg, siblings = _parts(planned[i])
+        except CuaError as exc:
+            return _fail_at(lines, drv, win, cfg, attach, text_only, idx, total, "?", exc)
+        if name == "observe":
+            try:
                 spec = arg if isinstance(arg, dict) else {}
                 zoom = spec.get("zoom")
                 if zoom is not None and (not isinstance(zoom, list) or len(zoom) != 4):
@@ -341,35 +458,25 @@ def run_actions(obs_id: str, actions: Any, *, attach: bool = True, text_only: bo
                                        attach=want_attach, text_only=text_only)
                 win = _win_from(obs)
                 size = obs.get("image_size") or [0, 0]
-                lines.append(str(idx) + " ok observe " + str(size[0]) + "x" + str(size[1]) + " -> " + obs["obs_id"] + "; " + note)
-                continue
-            if name == "wait":
-                ms = int(arg)
-                if ms < 0 or ms > 10_000:
-                    raise _bad("wait must be 0 to 10000 ms")
-                time.sleep(ms / 1000.0)
-                state.log_event("action", ok=True, action="wait", ms=ms)
-                lines.append(str(idx) + " ok wait " + str(ms) + "ms")
-                continue
-            driver_action, driver_args, redacted = _prepare(obs, name, arg, siblings)
-            route = driver_args.get("route", "background")
-            if route == "system" and not cfg.get("system_input"):
-                raise CuaError("SYSTEM_INPUT_BLOCKED", "system mouse/keyboard input is off. Ask the person to run `freehand computer-use enable --system-input`.")
-            driver_args.update(_expect(obs))
-            started = time.time()
-            drv.dispatch(win, driver_action, driver_args)
-            elapsed = int((time.time() - started) * 1000)
-            state.log_event("action", ok=True, action=name, route=route, ms=elapsed, **redacted)
-            lines.append(str(idx) + " ok " + name + " " + route + " " + str(elapsed) + "ms")
-        except (CuaError, DriverError) as exc:
-            code, message = exc.code, exc.message
-            state.log_event("action", ok=False, action=name or "?", code=code, error=message[:300])
-            skipped = len(actions) - idx
-            lines.append(str(idx) + " ERR " + code + ": " + message + "; run stopped; " + str(skipped) + " action(s) not executed")
-            try:
-                fresh, note = do_observe(drv, win, cfg, ax=False, zoom=None, attach=attach, text_only=text_only)
-                lines.append("state after error: " + fresh["obs_id"] + "; " + note)
-            except Exception:  # noqa: BLE001 - the original error is the useful one
-                pass
-            return 1, lines
+                lines.append(str(idx) + " ok observe " + str(size[0]) + "x" + str(size[1]) + " -> " + obs["obs_id"]
+                             + "; " + note)
+            except (CuaError, DriverError) as exc:
+                err = exc if isinstance(exc, CuaError) else CuaError(exc.code, exc.message)
+                return _fail_at(lines, drv, win, cfg, attach, text_only, idx, total, "observe", err)
+            i += 1
+            continue
+        # wait
+        try:
+            ms = int(arg)
+        except (TypeError, ValueError):
+            return _fail_at(lines, drv, win, cfg, attach, text_only, idx, total, "wait",
+                            _bad("wait must be 0 to 10000 ms"))
+        
+        if ms < 0 or ms > 10_000:
+            return _fail_at(lines, drv, win, cfg, attach, text_only, idx, total, "wait",
+                            _bad("wait must be 0 to 10000 ms"))
+        time.sleep(ms / 1000.0)
+        state.log_event("action", ok=True, action="wait", ms=ms)
+        lines.append(str(idx) + " ok wait " + str(ms) + "ms")
+        i += 1
     return 0, lines

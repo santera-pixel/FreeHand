@@ -55,7 +55,7 @@ function Get-AxTree([IntPtr]$hwnd, [int]$maxElements, [int]$maxDepth) {
       $isPw = [bool]$el.Current.IsPassword
       if (-not $isPw) {
         $vp = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        if ($null -ne $vp) { $value = [string]$vp.Current.Value }
+        if ($null -ne $vp) { $value = [string]$vp.Current.Value; if ($value.Length -gt 200) { $value = $value.Substring(0, 200) + '...' } }
       }
     } catch { }
     try {
@@ -100,13 +100,87 @@ function Find-ByPath([IntPtr]$hwnd, $path) {
   return $el
 }
 
+
+function Invoke-Step($step) {
+  $h = [FreeHandCua.Win32]::Handle([long]$step.hwnd)
+  $expected = $null
+  if ($null -ne $step._expect_bounds) { $expected = [int[]]@($step._expect_bounds | ForEach-Object { [int]$_ }) }
+  $check = [FreeHandCua.Win32]::Check($h, $expected)
+  if ($check) { throw $check }
+  $act = [string]$step.action
+  $route = [string]$step.route
+  if (-not $route) { $route = 'background' }
+  $mods = @()
+  if ($null -ne $step.mods) { $mods = [string[]]@($step.mods | ForEach-Object { [string]$_ }) }
+  switch ($act) {
+    'activate' {
+      [void][FreeHandCua.Win32]::Activate($h)
+    }
+    'click' {
+      $s = @($step.screen); $sx = [int]$s[0]; $sy = [int]$s[1]
+      $button = [string]$step.button; if (-not $button) { $button = 'left' }
+      $count = [int]$step.count; if ($count -lt 1) { $count = 1 }
+      if ($route -eq 'system') { [FreeHandCua.Win32]::SystemClick($h, $sx, $sy, $button, $count, $mods) }
+      else { [FreeHandCua.Win32]::PostClick($h, $sx, $sy, $button, $count, $mods) }
+    }
+    'move' {
+      $s = @($step.screen); [FreeHandCua.Win32]::SystemMove($h, [int]$s[0], [int]$s[1])
+    }
+    'drag' {
+      $a = @($step.screen_from); $b = @($step.screen_to)
+      if ($route -eq 'system') { [FreeHandCua.Win32]::SystemDrag($h, [int]$a[0], [int]$a[1], [int]$b[0], [int]$b[1], $mods) }
+      else { [FreeHandCua.Win32]::PostDrag($h, [int]$a[0], [int]$a[1], [int]$b[0], [int]$b[1], $mods) }
+    }
+    'scroll' {
+      $s = @($step.screen); $dir = [string]$step.direction; $amount = [int]$step.amount
+      if ($route -eq 'system') { [FreeHandCua.Win32]::SystemScroll($h, [int]$s[0], [int]$s[1], $dir, $amount) }
+      else { [FreeHandCua.Win32]::PostScroll($h, [int]$s[0], [int]$s[1], $dir, $amount) }
+    }
+    'type' {
+      if ($route -eq 'system') { [FreeHandCua.Win32]::SystemText($h, [string]$step.text) }
+      else { [FreeHandCua.Win32]::PostText($h, [string]$step.text) }
+    }
+    'paste' {
+      if ($route -eq 'system') { [FreeHandCua.Win32]::SystemText($h, [string]$step.text) }
+      else { [FreeHandCua.Win32]::PostText($h, [string]$step.text) }
+    }
+    'key' {
+      $repeat = [int]$step.repeat; if ($repeat -lt 1) { $repeat = 1 }
+      if ($route -eq 'system') { [FreeHandCua.Win32]::SystemKey($h, [string]$step.keys, $repeat) }
+      else { [FreeHandCua.Win32]::PostKey($h, [string]$step.keys, $repeat) }
+    }
+    'invoke' {
+      $el = Find-ByPath $h $step.path
+      try {
+        $pat = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $pat.Invoke()
+      } catch { Fail 'UNSUPPORTED_ACTION' ('element does not support Invoke: ' + $_.Exception.Message) }
+    }
+    'set_value' {
+      $el = Find-ByPath $h $step.path
+      try {
+        $pat = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $pat.SetValue([string]$step.text)
+      } catch { Fail 'UNSUPPORTED_ACTION' ('element does not support set_value: ' + $_.Exception.Message) }
+    }
+    default { Fail 'UNSUPPORTED_ACTION' ('unknown action ' + $act) }
+  }
+}
+
 try {
   $here = Split-Path -Parent $MyInvocation.MyCommand.Path
   Add-Type -AssemblyName UIAutomationClient
   Add-Type -AssemblyName UIAutomationTypes
   Add-Type -AssemblyName System.Drawing
   Add-Type -AssemblyName System.Windows.Forms
-  Add-Type -Path @((Join-Path $here 'win32_base.cs'), (Join-Path $here 'win32_input.cs'), (Join-Path $here 'win32_pointer.cs'))
+  $dllPath = [string]$req.dll
+  $loaded = $false
+  if ($dllPath -and (Test-Path $dllPath)) {
+    try { [Reflection.Assembly]::LoadFrom($dllPath) | Out-Null; $loaded = $true } catch { $loaded = $false }
+  }
+  if (-not $loaded) {
+    Add-Type -Path @((Join-Path $here 'win32_base.cs'), (Join-Path $here 'win32_input.cs'), (Join-Path $here 'win32_pointer.cs'))
+  }
   $cmd = [string]$req.cmd
 
   if ($cmd -eq 'list') {
@@ -180,71 +254,76 @@ try {
     exit 0
   }
 
-  if ($cmd -eq 'action') {
-    $h = [FreeHandCua.Win32]::Handle([long]$req.hwnd)
-    $expected = $null
-    if ($null -ne $req._expect_bounds) { $expected = [int[]]@($req._expect_bounds | ForEach-Object { [int]$_ }) }
-    $check = [FreeHandCua.Win32]::Check($h, $expected)
-    if ($check) { throw $check }
-    $act = [string]$req.action
-    $route = [string]$req.route
-    if (-not $route) { $route = 'background' }
-    $mods = @()
-    if ($null -ne $req.mods) { $mods = [string[]]@($req.mods | ForEach-Object { [string]$_ }) }
-    switch ($act) {
-      'activate' {
-        [void][FreeHandCua.Win32]::Activate($h)
+  if ($cmd -eq 'consent') {
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = 'FreeHand Computer Use'
+    $form.Width = 560; $form.Height = 310; $form.StartPosition = 'CenterScreen'; $form.TopMost = $true
+    $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.MinimizeBox = $false
+    $head = New-Object System.Windows.Forms.Label
+    $head.Text = 'FreeHand wants to control desktop apps for this task.'
+    $head.Left = 18; $head.Top = 16; $head.Width = 510; $head.Height = 24
+    $head.Font = New-Object System.Drawing.Font($head.Font, [System.Drawing.FontStyle]::Bold)
+    $who = New-Object System.Windows.Forms.Label
+    $who.Text = 'Requested app: ' + [string]$req.app + $(if ($req.title) { ' - ' + [string]$req.title } else { '' })
+    $who.Left = 18; $who.Top = 46; $who.Width = 510; $who.Height = 24
+    $sess = New-Object System.Windows.Forms.Label
+    $sess.Text = 'Session: ' + [string]$req.session
+    $sess.Left = 18; $sess.Top = 70; $sess.Width = 510; $sess.Height = 22
+    $sess.ForeColor = [System.Drawing.Color]::DimGray
+    $all = New-Object System.Windows.Forms.CheckBox
+    $all.Text = 'Allow all desktop apps for this task (one approval)'
+    $all.Checked = $true; $all.Left = 18; $all.Top = 106; $all.Width = 510; $all.Height = 24
+    $sys = New-Object System.Windows.Forms.CheckBox
+    $sys.Text = 'Also allow mouse and keyboard takeover when needed'
+    $sys.Left = 18; $sys.Top = 136; $sys.Width = 510; $sys.Height = 24
+    $rem = New-Object System.Windows.Forms.CheckBox
+    $rem.Text = 'Remember these choices for future tasks'
+    $rem.Left = 18; $rem.Top = 166; $rem.Width = 510; $rem.Height = 24
+    $ok = New-Object System.Windows.Forms.Button
+    $ok.Text = 'Allow'; $ok.Left = 316; $ok.Top = 218; $ok.Width = 100
+    $ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $deny = New-Object System.Windows.Forms.Button
+    $deny.Text = 'Deny'; $deny.Left = 428; $deny.Top = 218; $deny.Width = 100
+    $deny.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $form.Controls.AddRange(@($head, $who, $sess, $all, $sys, $rem, $ok, $deny))
+    $form.AcceptButton = $ok; $form.CancelButton = $deny
+    $res = $form.ShowDialog()
+    $choice = 'deny'; if ($res -eq [System.Windows.Forms.DialogResult]::OK) { $choice = 'allow' }
+    Write-Out @{ ok = $true; choice = $choice; allow_all = [bool]$all.Checked; system_input = [bool]$sys.Checked; remember = [bool]$rem.Checked }
+    exit 0
+  }
+
+  if ($cmd -eq 'actions' -or $cmd -eq 'action') {
+    $items = @($req)
+    if ($cmd -eq 'actions') { $items = @($req.steps) }
+    $results = New-Object System.Collections.ArrayList
+    foreach ($step in $items) {
+      $actName = [string]$step.action
+      if ($actName -eq 'wait') {
+        $ms = [int]$step.ms
+        if ($ms -lt 0) { $ms = 0 }; if ($ms -gt 10000) { $ms = 10000 }
+        Start-Sleep -Milliseconds $ms
+        [void]$results.Add(@{ ok = $true; action = 'wait'; ms = $ms })
+        continue
       }
-      'click' {
-        $s = @($req.screen); $sx = [int]$s[0]; $sy = [int]$s[1]
-        $button = [string]$req.button; if (-not $button) { $button = 'left' }
-        $count = [int]$req.count; if ($count -lt 1) { $count = 1 }
-        if ($route -eq 'system') { [FreeHandCua.Win32]::SystemClick($h, $sx, $sy, $button, $count, $mods) }
-        else { [FreeHandCua.Win32]::PostClick($h, $sx, $sy, $button, $count, $mods) }
+      $sw = [System.Diagnostics.Stopwatch]::StartNew()
+      try {
+        Invoke-Step $step
+        $sw.Stop()
+        [void]$results.Add(@{ ok = $true; dispatched = $true; action = $actName; ms = [int]$sw.ElapsedMilliseconds })
+      } catch {
+        $msg = [string]$_.Exception.Message; $code = 'DRIVER_ERROR'
+        if ($msg -match '^([A-Z_]+):') { $code = $Matches[1]; $msg = $msg.Substring($Matches[0].Length).Trim() }
+        [void]$results.Add(@{ ok = $false; code = $code; message = $msg; action = $actName })
+        break
       }
-      'move' {
-        $s = @($req.screen); [FreeHandCua.Win32]::SystemMove($h, [int]$s[0], [int]$s[1])
-      }
-      'drag' {
-        $a = @($req.screen_from); $b = @($req.screen_to)
-        if ($route -eq 'system') { [FreeHandCua.Win32]::SystemDrag($h, [int]$a[0], [int]$a[1], [int]$b[0], [int]$b[1], $mods) }
-        else { [FreeHandCua.Win32]::PostDrag($h, [int]$a[0], [int]$a[1], [int]$b[0], [int]$b[1], $mods) }
-      }
-      'scroll' {
-        $s = @($req.screen); $dir = [string]$req.direction; $amount = [int]$req.amount
-        if ($route -eq 'system') { [FreeHandCua.Win32]::SystemScroll($h, [int]$s[0], [int]$s[1], $dir, $amount) }
-        else { [FreeHandCua.Win32]::PostScroll($h, [int]$s[0], [int]$s[1], $dir, $amount) }
-      }
-      'type' {
-        if ($route -eq 'system') { [FreeHandCua.Win32]::SystemText($h, [string]$req.text) }
-        else { [FreeHandCua.Win32]::PostText($h, [string]$req.text) }
-      }
-      'paste' {
-        if ($route -eq 'system') { [FreeHandCua.Win32]::SystemText($h, [string]$req.text) }
-        else { [FreeHandCua.Win32]::PostText($h, [string]$req.text) }
-      }
-      'key' {
-        $repeat = [int]$req.repeat; if ($repeat -lt 1) { $repeat = 1 }
-        if ($route -eq 'system') { [FreeHandCua.Win32]::SystemKey($h, [string]$req.keys, $repeat) }
-        else { [FreeHandCua.Win32]::PostKey($h, [string]$req.keys, $repeat) }
-      }
-      'invoke' {
-        $el = Find-ByPath $h $req.path
-        try {
-          $pat = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-          $pat.Invoke()
-        } catch { Fail 'UNSUPPORTED_ACTION' ('element does not support Invoke: ' + $_.Exception.Message) }
-      }
-      'set_value' {
-        $el = Find-ByPath $h $req.path
-        try {
-          $pat = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-          $pat.SetValue([string]$req.text)
-        } catch { Fail 'UNSUPPORTED_ACTION' ('element does not support set_value: ' + $_.Exception.Message) }
-      }
-      default { Fail 'UNSUPPORTED_ACTION' ('unknown action ' + $act) }
     }
-    Write-Out @{ ok = $true; dispatched = $true; action = $act }
+    if ($cmd -eq 'action') {
+      if ($results.Count -gt 0) { Write-Out $results[0] }
+      else { Write-Out @{ ok = $false; code = 'DRIVER_ERROR'; message = 'no action ran' } }
+    } else {
+      Write-Out @{ ok = $true; results = @($results) }
+    }
     exit 0
   }
 

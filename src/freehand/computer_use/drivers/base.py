@@ -40,3 +40,19 @@ class Driver:
     def dispatch(self, win: dict[str, Any], action: str, args: dict[str, Any]) -> dict[str, Any]:
         """Dispatch one action. Coordinates have already been mapped to physical screen pixels."""
         raise NotImplementedError
+
+    def dispatch_batch(self, win: dict[str, Any], steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Run consecutive actions, stopping at the first failure. Each step is {"action", "args"}."""
+        results: list[dict[str, Any]] = []
+        for step in steps:
+            try:
+                self.dispatch(win, str(step["action"]), dict(step.get("args") or {}))
+                results.append({"ok": True, "dispatched": True, "action": step["action"]})
+            except DriverError as exc:
+                results.append({"ok": False, "code": exc.code, "message": exc.message, "action": step["action"]})
+                break
+        return results
+
+    def consent(self, app: dict[str, Any]) -> dict[str, Any]:
+        """Ask the person to approve this app/task. Drivers without a dialog answer deny."""
+        return {"choice": "deny"}

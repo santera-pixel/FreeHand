@@ -20,7 +20,8 @@ HELP = """Computer Use (bash-invoked): observe a granted desktop window, then ru
   freehand cua windows --app APP    windows of an app (win_ref, title, bounds, foreground)
   freehand cua see --app APP --window WIN [--ax] [--zoom X,Y,W,H] [--no-attach] [--text-only]
                                     capture + attach a screenshot; prints obs_...; --ax reads the UI tree
-  freehand cua run --obs OBS -      read a JSON array of actions from stdin (or a file), stop on first error
+  freehand cua run --obs OBS -      read a JSON array of actions from stdin (or a file); stop on first error;
+                                    ends with an observation unless --no-observe
   freehand cua status | release | stop
 
 First use of a new app fails with APP_NOT_GRANTED: ask the person to run `freehand computer-use allow APP`.
@@ -46,7 +47,8 @@ API_HELP = """Action API (JSON array, executed in order; first error stops the r
   {"observe": {"attach": true, "ax": false, "zoom": [x, y, w, h]}}   new observation; old coordinates/ids expire
 
 Coordinates are pixels in the observation image printed by `freehand cua see` (or the crop for --zoom).
-Every mutating run ends with an observation to verify the result; end batches with {"observe": {}}.
+Every run ends with an observation automatically unless --no-observe is passed; an explicit observe step in the
+middle of a batch refreshes coordinates and element ids. Consecutive direct actions run in one helper call.
 """
 
 
@@ -140,7 +142,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         actions = json.loads(raw)
     except ValueError as exc:
         raise CuaError("INVALID_ARGUMENT", "actions are not valid JSON: " + str(exc)) from None
-    rc, lines = service.run_actions(args.obs, actions, attach=not args.no_attach, text_only=bool(args.text_only))
+    rc, lines = service.run_actions(args.obs, actions, attach=not args.no_attach, text_only=bool(args.text_only),
+                                    auto_observe=not args.no_observe)
     if args.json:
         print(json.dumps({"ok": rc == 0, "lines": lines}, ensure_ascii=False))
     else:
@@ -277,7 +280,8 @@ def _cua_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_see)
     p = sub.add_parser("run")
     p.add_argument("--obs", required=True); p.add_argument("source", nargs="?", default="-")
-    p.add_argument("--no-attach", action="store_true"); p.add_argument("--text-only", action="store_true")
+    p.add_argument("--no-attach", action="store_true"); p.add_argument("--no-observe", action="store_true")
+    p.add_argument("--text-only", action="store_true")
     p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_run)
     for name, func in (("status", cmd_status), ("release", cmd_release), ("stop", cmd_stop), ("doctor", cmd_doctor)):
         sub.add_parser(name).set_defaults(func=func)

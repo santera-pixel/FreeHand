@@ -48,6 +48,7 @@ class FakeDriver(Driver):
         self.calls: list[tuple[str, Any]] = []
         self.observed: list[dict[str, Any]] = []
         self.resize_after_observe: tuple[int, int] | None = None
+        self.consent_response: dict[str, Any] = {"choice": "deny"}
         self.ax_elements = [
             {"path": [0], "role": "button", "name": "Seven", "value": "", "enabled": True,
              "bounds": [10, 20, 60, 80], "patterns": ["Invoke"]},
@@ -59,6 +60,10 @@ class FakeDriver(Driver):
 
     def info(self) -> dict[str, Any]:
         return {"name": "fake", "available": True, "detail": "offline test driver"}
+
+    def consent(self, app: dict[str, Any]) -> dict[str, Any]:
+        self.calls.append(("consent", dict(app)))
+        return dict(self.consent_response)
 
     def list_apps(self) -> list[dict[str, Any]]:
         self.calls.append(("list_apps", None))
