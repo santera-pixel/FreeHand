@@ -904,7 +904,7 @@ class Handler(BaseHTTPRequestHandler):
                 "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob: "
                                            # site icons of web links in replies (md.js `webIcon`)
                                            "https://www.google.com https://*.gstatic.com; "
-                                           "connect-src 'self' http://127.0.0.1:7879 http://localhost:7879; "
+                                           "connect-src 'self' http://127.0.0.1:* http://localhost:*; "
                                            "frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; "
                                            "frame-ancestors 'none'"})
             return
