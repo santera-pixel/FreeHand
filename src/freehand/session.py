@@ -1169,6 +1169,10 @@ def capabilities(cwd: Path, project: bool = True) -> str:
         rows.append("- " + c["kind"] + " " + c["name"] + (": " + c["description"] if c["description"] else ""))
     if total > len(shown):
         rows.append("- " + str(total - len(shown)) + " more cards in " + str(auth.home() / "plugins"))
+    from freehand.computer_use import state as cua_state
+    cua_row = cua_state.capability_line(own_command() + " cua help")
+    if cua_row:
+        rows.append(cua_row)
     for s in skills(cwd, project):
         if s["model_invocation"]:
             continue
