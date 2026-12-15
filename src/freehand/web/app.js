@@ -6114,6 +6114,27 @@ async function openSettings(tab = null, adding = null) {
           restart: "Restart the local service to use next-question suggestions. Reloading the window only refreshes "
             + "the interface.",
         });
+        const computerOn = v.computer_use === true;
+        const computerControl = toggle(computerOn, async (enabled) => {
+          computerControl.setAttribute("aria-checked", String(computerOn));
+          computerControl.disabled = true;
+          try {
+            if (enabled && !await confirmDialog("Enable computer use?",
+              "FreeHand can let the model observe approved desktop apps, run actions in their windows and attach "
+              + "screenshots to the conversation. It stays off in conversations that are already open. You can "
+              + "turn it off at any time.", "Enable")) return;
+            const next = await post("/api/settings", { key: "computer_use", value: enabled });
+            if (next) toast(enabled ? "Computer use enabled" : "Computer use disabled");
+          } catch (err) { toast(err.message); }
+          finally {
+            computerControl.disabled = false;
+            if (alive()) pane.querySelector(".computer-use-setting .switch")?.focus();
+          }
+        }, "Computer use");
+        const computerCard = card("Computer use", "Lets the model observe and operate desktop apps through bash. "
+          + "New conversations see it when enabled; each app is approved by you.", computerControl);
+        computerCard.classList.add("computer-use-setting");
+        pane.append(computerCard);
         const editors = el("select");
         for (const [value, name] of [["code", "VS Code"], ["cursor", "Cursor"], ["windsurf", "Windsurf"],
           ["zed", "Zed"]]) {

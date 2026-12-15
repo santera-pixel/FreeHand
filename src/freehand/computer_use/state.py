@@ -110,6 +110,12 @@ def set_enabled(flag: bool, *, system_input: bool | None = None) -> tuple[dict[s
         if system_input is not None:
             cfg["system_input"] = bool(system_input)
         save_config(cfg)
+        if not flag:
+            _clear_sessions_locked()
+            try:
+                lease_path().unlink()
+            except OSError:
+                pass
     note = install_skill() if flag else remove_skill()
     return cfg, note
 
@@ -247,6 +253,94 @@ def log_event(kind: str, **fields: Any) -> None:
     except OSError:
         pass  # an audit write must never break the action itself
 
+
+
+# ---- task consent tokens --------------------------------------------------------------------------------------- #
+SESSION_TTL_S = 12 * 3600
+
+
+def sessions_dir() -> Path:
+    return root() / "sessions"
+
+
+def session_token_path(who: str | None = None) -> Path:
+    who = who or owner()
+    safe = "".join(ch if (ch.isalnum() or ch in "._-") else "_" for ch in who)[:80] or "cli"
+    return sessions_dir() / (safe + ".json")
+
+
+def get_session_token() -> dict[str, Any] | None:
+    token = _read_json(session_token_path(), None)
+    if not isinstance(token, dict):
+        return None
+    if float(token.get("expires_at") or 0) <= time.time():
+        return None
+    return token
+
+
+def _clear_sessions_locked() -> None:
+    folder = sessions_dir()
+    if not folder.is_dir():
+        return
+    for path in folder.glob("*.json"):
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def clear_session_tokens() -> None:
+    with locked():
+        _clear_sessions_locked()
+
+
+def is_allowed(cfg: dict[str, Any], app: dict[str, Any]) -> bool:
+    """Saved grant, or a task-scoped approval that covers this app."""
+    if is_granted(cfg, app):
+        return True
+    token = get_session_token()
+    if not token:
+        return False
+    if token.get("apps") == "all":
+        return True
+    wanted = _identity(app).lower()
+    return wanted in {str(i).lower() for i in token.get("identities", [])}
+
+
+def system_input_allowed(cfg: dict[str, Any]) -> bool:
+    if cfg.get("system_input"):
+        return True
+    token = get_session_token()
+    return bool(token and token.get("system_input"))
+
+
+def grant_session(app: dict[str, Any], *, allow_all: bool = True, system_input: bool = False,
+                  remember: bool = False) -> dict[str, Any]:
+    """Record the person's one-click answer for this task, optionally remembering it for future tasks."""
+    now = time.time()
+    identity = _identity(app)
+    with locked():
+        cfg = load_config()
+        previous = get_session_token() or {}
+        if allow_all or previous.get("apps") == "all":
+            apps: Any = "all"
+            identities: list[str] = []
+        else:
+            identities = [str(i) for i in previous.get("identities", [])]
+            if identity and identity.lower() not in {i.lower() for i in identities}:
+                identities.append(identity)
+            apps = identities
+        token = {"session": owner(), "created_at": previous.get("created_at", now), "expires_at": now + SESSION_TTL_S,
+                 "apps": apps, "identities": identities, "system_input": bool(system_input or previous.get("system_input"))}
+        _write_json(session_token_path(), token)
+        if remember:
+            if not is_granted(cfg, app) and identity:
+                cfg["grants"].append({"app_ref": app.get("app_ref", ""), "name": app.get("name", ""),
+                                      "identity": identity, "exe": app.get("exe", ""), "added_at": now})
+            if system_input:
+                cfg["system_input"] = True
+            save_config(cfg)
+    return token
 
 def capability_line(command: str) -> str | None:
     """One native row for session.capabilities(), only while Computer Use is enabled."""
