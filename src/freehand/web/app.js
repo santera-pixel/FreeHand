@@ -3922,12 +3922,10 @@ async function openSession(id, carry = false, onOpen) {
   }
   markSeen(id);
   keep("freehand.lastSession", id);
-  window.freehandCommandCode?.setSession(id);
-  window.freehandMemory?.setSession(id);
+  dispatchEvent(new CustomEvent("freehand-session", { detail: { id } }));
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
   drawOpening(data);
   window.freehandSuggestions?.resume();
-  window.freehandCommandCode?.setBusy(Boolean(data.state.busy));
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
   if (typeof document === "undefined" || document.activeElement === focusStart
     || document.activeElement === document.body) $("input").focus();
@@ -6114,27 +6112,6 @@ async function openSettings(tab = null, adding = null) {
           restart: "Restart the local service to use next-question suggestions. Reloading the window only refreshes "
             + "the interface.",
         });
-        const computerOn = v.computer_use === true;
-        const computerControl = toggle(computerOn, async (enabled) => {
-          computerControl.setAttribute("aria-checked", String(computerOn));
-          computerControl.disabled = true;
-          try {
-            if (enabled && !await confirmDialog("Enable computer use?",
-              "FreeHand can let the model observe approved desktop apps, run actions in their windows and attach "
-              + "screenshots to the conversation. It stays off in conversations that are already open. You can "
-              + "turn it off at any time.", "Enable")) return;
-            const next = await post("/api/settings", { key: "computer_use", value: enabled });
-            if (next) toast(enabled ? "Computer use enabled" : "Computer use disabled");
-          } catch (err) { toast(err.message); }
-          finally {
-            computerControl.disabled = false;
-            if (alive()) pane.querySelector(".computer-use-setting .switch")?.focus();
-          }
-        }, "Computer use");
-        const computerCard = card("Computer use", "Lets the model observe and operate desktop apps through bash. "
-          + "New conversations see it when enabled; each app is approved by you.", computerControl);
-        computerCard.classList.add("computer-use-setting");
-        pane.append(computerCard);
         const editors = el("select");
         for (const [value, name] of [["code", "VS Code"], ["cursor", "Cursor"], ["windsurf", "Windsurf"],
           ["zed", "Zed"]]) {
@@ -6312,6 +6289,8 @@ async function openSettings(tab = null, adding = null) {
       }
       if (WORKBENCH_TABS[tab]) { window.freehandWorkbench?.render(WORKBENCH_TABS[tab], pane); return; }
       panes[tab]();
+      // An add-on mounts its own card in a settings page (e.g. a toggle) when the page is drawn.
+      dispatchEvent(new CustomEvent("freehand-settings", { detail: { tab, pane } }));
       // a page of the workbench's with this one's own part: the person's skills above the rest, the service's
       // health below what this is
       const extra = { skills: "skills", about: "health" }[tab];

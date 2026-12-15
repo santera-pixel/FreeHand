@@ -34,8 +34,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import (__version__, attachments, connections, export, mcp, memory, modelicons, session, ui,
-                      usercommands, workbench)
+from freehand import (__version__, addons, attachments, connections, export, mcp, memory, modelicons, session,
+                      ui, usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, osutil, providers
@@ -74,7 +74,7 @@ PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", 
                  "skills", "login", "settings", "help", "pin", "archive")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
-            "next_question": (None, False, True), "computer_use": (None, False, True)}
+            "next_question": (None, False, True)}
 KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"])
         for name, spec in session.SERVICES.items() if spec.get("api_key_env")}
 
@@ -537,11 +537,7 @@ class Hub:
                 rows.append({"id": name, "label": spec["label"], "name": spec["label"], "present": google,
                              "source": "sign-in" if google else "", "detail": "Google Cloud sign-in",
                              "provider": spec["provider"], "primary": False})
-        from freehand import ccmeter                  # the Command Code plan, when that is what is connected
-        if ccmeter.current() is not None:
-            rows.append({"id": "commandcode", "label": "Command Code", "name": "Command Code", "present": True,
-                         "source": "connection", "detail": "api.commandcode.ai", "provider": providers.CHAT,
-                         "primary": False})
+        rows.extend(addons.extra_credentials())
         return rows
 
     @staticmethod
@@ -566,9 +562,7 @@ class Hub:
         from freehand import connections
         s = session.load_settings()
         user = session.user_file()
-        from freehand.computer_use import state as cua_state
         values = {k: s.get(k) for k in SETTINGS}
-        values["computer_use"] = cua_state.enabled()
         return {"credentials": self.credentials(),
                 "signin": {k: self.signin.get(k) for k in ("url", "error", "done", "code", "service")},
                 "provider": s.get("provider") or providers.RESPONSES,
@@ -891,6 +885,13 @@ class Handler(BaseHTTPRequestHandler):
                                                     "Content-Security-Policy": "sandbox; default-src 'none'; "
                                                                                "style-src 'unsafe-inline'"})
             return
+        if url.path.startswith("/addons/"):
+            found = addons.static(url.path)
+            if found is None:
+                self.reply(404, b"No such add-on file.\n", "text/plain; charset=utf-8")
+                return
+            self.reply(200, found[0], found[1])
+            return
         if url.path in STATIC:
             if url.path == "/" and "token" in query:
                 ok = hmac.compare_digest(query["token"].encode(), self.hub.token.encode())
@@ -899,14 +900,15 @@ class Handler(BaseHTTPRequestHandler):
                     return
             data, kind = STATIC[url.path]
             if url.path == "/":
-                data = themed(data)
+                data = addons.inject_index(themed(data))
+            extra = addons.csp_sources()
+            connect = " ".join(dict.fromkeys(["'self'", "http://127.0.0.1:*", "http://localhost:*", *extra["connect"]]))
+            frame = " ".join(dict.fromkeys(["'self'", "blob:", "http://localhost:*", "http://127.0.0.1:*", *extra["frame"]]))
             self.reply(200, data, kind, {
                 "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob: "
                                            # site icons of web links in replies (md.js `webIcon`)
                                            "https://www.google.com https://*.gstatic.com; "
-                                           "connect-src 'self' http://127.0.0.1:* http://localhost:*; "
-                                           "frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; "
-                                           "frame-ancestors 'none'"})
+                                           f"connect-src {connect}; frame-src {frame}; frame-ancestors 'none'"})
             return
         if not self.allowed(changing=False, query=query, path=url.path):
             self.reply(403, b"Open Freehand with the address `freehand web` printed; this one carries no sign-in.\n",
@@ -927,6 +929,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self, path: str, query: dict[str, str]) -> None:
         hub = self.hub
+        hit = addons.registry().match_route("GET", path)
+        if hit is not None:
+            handler, params = hit
+            self.json(handler({"method": "GET", "path": path, "params": params, "query": query, "json": {}, "hub": hub}))
+            return
         parts = [p for p in path.split("/") if p]
         if parts == ["api", "ticket"]:
             scope = str(query.get("scope") or "")
@@ -953,8 +960,6 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "ping"]:              # desktop heartbeat and build replacement safety
             self.json({"build": hub.build, "version": __version__,
                        "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()})
-        elif len(parts) == 3 and parts[:2] == ["api", "memory"]:
-            self.json(memory.panel(hub.controller(parts[2]).cwd))
         elif parts == ["api", "state"]:
             limit = int(query["projects"]) if str(query.get("projects") or "").isdigit() else MAX_LISTED
             every = [p for p in str(query.get("all") or "").split("\n") if p]
@@ -1195,6 +1200,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
         hub = self.hub
+        path = "/" + "/".join(parts)
+        hit = addons.registry().match_route("POST", path)
+        if hit is not None:
+            handler, params = hit
+            return handler({"method": "POST", "path": path, "params": params, "query": {}, "json": data, "hub": hub})
         if parts == ["api", "model-icons"]:          # the brand icons of model names, asked for in one batch
             asked = data.get("models") if isinstance(data.get("models"), list) else []
             names = [str(n)[:200] for n in asked[:1000] if n]
@@ -1216,8 +1226,6 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "trust"]:
             session.set_trust(hub.folder(data.get("cwd")), bool(data.get("trusted")))
             return {"ok": True}
-        if len(parts) == 4 and parts[:2] == ["api", "memory"] and parts[3] == "index":
-            return memory.start_index(hub.controller(parts[2]).cwd)
         if parts == ["api", "sessions"]:
             return {"id": hub.create(hub.location(data), data.get("worktree")).dir.name}
         if parts == ["api", "projects"]:
@@ -1225,13 +1233,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "settings"]:
             key, value = str(data.get("key")), data.get("value")
             if (key not in SETTINGS or value not in SETTINGS[key]
-                    or (key in ("progress_updates", "next_question", "computer_use")
+                    or (key in ("progress_updates", "next_question")
                         and value is not None and type(value) is not bool)):
                 raise ApiError(400, f"{key} cannot be set to that here.")
-            if key == "computer_use":
-                from freehand.computer_use import state as cua_state
-                cua_state.set_enabled(bool(value))
-                return hub.settings(hub.location(data))
             if value is None:
                 kept = session.read_settings()
                 kept.pop(key, None)

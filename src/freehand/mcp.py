@@ -66,8 +66,10 @@ def expand(value: Any) -> str:
 
 def servers(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
     found = settings.get("mcp_servers")
-    return {str(k): v for k, v in found.items() if isinstance(v, dict) and (v.get("command") or v.get("url"))} \
-        if isinstance(found, dict) else {}
+    own = {str(k): v for k, v in found.items() if isinstance(v, dict) and (v.get("command") or v.get("url"))} if isinstance(found, dict) else {}
+    from freehand import addons
+    # An add-on carries its server's program, so its entry replaces a config.json server of the same name.
+    return {**own, **addons.mcp_servers()}
 
 
 def describe(spec: dict[str, Any]) -> str:
