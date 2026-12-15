@@ -9,6 +9,8 @@ Freehand keeps everything under `~/.freehand/` (or `$FREEHAND_HOME`).
 | `AGENTS.md` | your own instructions, given to the model at the start of every session |
 | `skills/` | your skills (see [Skills](usage.md#skills)) |
 | `plugins/` | capability cards for what Freehand cannot read by itself, one `NAME.md` per module (see [Capability cards](usage.md#capability-cards)) |
+| `addons/` | installed add-ons, one folder each with `addon.json` (see [Add-ons](usage.md#add-ons)) |
+| `bin/` | CLI shims generated for add-ons; put it on PATH with `freehand addons env --install` |
 | `sessions/` | one directory per session |
 | `workspaces/` | persistent working directories for No project sessions; kept when conversations are deleted |
 | `models.json` | cached model list and context windows |

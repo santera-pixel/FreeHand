@@ -1,9 +1,10 @@
-# Windows Beta: build locally from this checkout in PowerShell with .\install.ps1.
+# Freehand for Windows: build from this checkout with .\install.ps1, or install the fork without cloning:
+#   irm https://raw.githubusercontent.com/santera-pixel/FreeHand/main/install.ps1 | iex
+# FREEHAND_INSTALL_SPEC picks something else to install (a local checkout path, or a git URL).
 $ErrorActionPreference = 'Stop'
-if (!$PSScriptRoot -or !(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'pyproject.toml'))) {
-    throw 'Run .\install.ps1 from a Windows Beta source checkout.'
-}
-$spec = $PSScriptRoot
+$spec = if ($env:FREEHAND_INSTALL_SPEC) { $env:FREEHAND_INSTALL_SPEC }
+        elseif ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'pyproject.toml'))) { $PSScriptRoot }
+        else { 'git+https://github.com/santera-pixel/FreeHand' }
 $callerPath = $env:Path     # the PATH of the shell that ran this, which is where `freehand` is typed next
 
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
