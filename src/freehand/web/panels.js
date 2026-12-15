@@ -436,7 +436,13 @@
 
   // ---- the side panel's tabs ----------------------------------------------------------------------------------------
   const TABS = [["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"],
-    ["preview", "Preview", "预览"], ["senses", "Senses", "感知"], ["dons", "dons", "dons"], ["tokens", "Usage", "用量"]];
+    ["preview", "Preview", "预览"]];
+  let lastKind = "workbench";
+  // An add-on adds a tab here from its browser script; its workbench view is registered under the same key.
+  function registerTab(key, en, cn) {
+    if (!TABS.some(([k]) => k === key)) TABS.push([key, en || key, cn || en || key]);
+    drawTabs(lastKind);
+  }
   // in the panel's header, in its title's place: the tab says what the panel shows
   const tabs = el("nav", "drawer-tabs");
   tabs.setAttribute("aria-label", tr("Side panel", "侧边面板"));
@@ -453,6 +459,7 @@
     return window.freehandWorkbench.open(key);
   }
   function drawTabs(kind) {
+    lastKind = kind || "workbench";
     const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;
     // a document open from the list is not the list: the panel goes back to it instead
     const active = kind === "workbench" ? window.freehandWorkbench?.selected() : kind === "files" ? null : kind;
@@ -721,6 +728,6 @@
     drawHeader();
   });
   addEventListener("focus", () => soon(100));
-  window.freehandPanels = { drawTabs, openPanel, togglePanel, terminal, refresh, summary: () => summary };
+  window.freehandPanels = { drawTabs, openPanel, togglePanel, terminal, refresh, summary: () => summary, registerTab };
   drawAll();
 })();

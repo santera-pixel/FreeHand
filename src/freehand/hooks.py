@@ -29,6 +29,12 @@ MAX_TIMEOUT_S = 120.0
 
 
 def configured(event: str) -> list[dict[str, Any]]:
+    """Hook specs for *event*: the person's config.json entries, then those declared by enabled add-ons."""
+    from freehand import addons
+    return _configured_user(event) + addons.hooks(event)
+
+
+def _configured_user(event: str) -> list[dict[str, Any]]:
     """Hook specs for *event* from user config.json: [{"command": str, "timeout_s": float}, ...]."""
     raw = session.load_settings().get("hooks")
     if not isinstance(raw, dict):

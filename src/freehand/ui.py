@@ -239,8 +239,10 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
         own = ""
     if provider == providers.COPILOT:
         return "GitHub Copilot"
-    if "api.commandcode.ai" in base:                  # Command Code, at its own address
-        return "Command Code"
+    from freehand import addons
+    for needle, name in addons.service_labels():      # a service an add-on teaches FreeHand to name
+        if needle and needle in base:
+            return name
     if base and own and base != own:
         # a server of the person's own is one service whichever API it is spoken to in: a gateway that serves GPT
         # and Claude is not three

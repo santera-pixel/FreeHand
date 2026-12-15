@@ -57,10 +57,6 @@ SERVICES: dict[str, dict[str, Any]] = {
     "gemini": {"label": "Google Gemini", "provider": providers.CHAT, "api_key_env": "GEMINI_API_KEY",
                "api_base": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-4-neon"},
-    "commandcode": {"label": "Command Code", "provider": providers.CHAT,
-                    "api_key_env": "COMMANDCODE_API_KEY",
-                    "api_base": "https://api.commandcode.ai/provider/v1",
-                    "model": "deepseek/deepseek-v4.1-flash"},
     "deepseek": {"label": "DeepSeek", "provider": providers.CHAT, "api_key_env": "DEEPSEEK_API_KEY",
                  "api_base": "https://api.deepseek.com/v1", "model": "deepseek-v4-pro"},
     "kimi": {"label": "Moonshot Kimi", "provider": providers.CHAT, "api_key_env": "MOONSHOT_API_KEY",
@@ -111,6 +107,8 @@ SERVICES: dict[str, dict[str, Any]] = {
                       "api_base": "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global",
                       "model": "claude-opus-5-5"},
 }
+from freehand import addons as _addons  # noqa: E402 - SERVICES must exist first
+_addons.apply_session_services(SERVICES)
 # What a preset's address leaves open ("{region}"), filled in at sign-in: the pattern a value must match, so that no
 # value can move the address to another host, and how one is described.
 PLACES = {"region": (re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d{1,2}"), "a region name like us-east-1"),
@@ -1027,7 +1025,8 @@ def front_matter(text: str) -> dict[str, str]:
 
 def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
     """Where skills are looked for: the person's own, then (in a folder they trust) the repository's and cwd's."""
-    dirs = [auth.home() / "skills"]
+    from freehand import addons
+    dirs = [auth.home() / "skills", *addons.skill_dirs()]
     if project:
         cwd = cwd.resolve()
         for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
@@ -1094,14 +1093,25 @@ def plugin_cards() -> tuple[list[dict[str, str]], int]:
         out.append({"name": name, "kind": kind,
                     "description": brief(meta.get("description") or ""),
                     "call": " ".join((meta.get("call") or "").split())[:MAX_ABOUT]})
-    return out, len(files)
+    from freehand import addons
+    extra = addons.cards()
+    for c in extra:
+        name = c["name"].strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        kind = (c["kind"] or "module").strip()
+        kind = {"mcp": "MCP", "cli": "CLI"}.get(kind.lower(), kind)
+        out.append({"name": name, "kind": kind, "description": brief(c["description"]),
+                    "call": " ".join((c["call"] or "").split())[:MAX_ABOUT]})
+    return out, len(files) + len(extra)
 
 
 def capabilities(cwd: Path, project: bool = True) -> str:
     """What this installation has beyond bash, for the system prompt: each MCP server with what it is for, a card
     for anything FreeHand cannot see by itself, and the skills never offered in the first message. Written once
     when the session starts, so a resume and a compaction both keep it; empty when there is nothing to say."""
-    from freehand import mcp
+    from freehand import addons, mcp
     cards, total = plugin_cards()
     by_name = {c["name"]: c for c in cards}
     servers = mcp.servers(load_settings())
@@ -1120,10 +1130,7 @@ def capabilities(cwd: Path, project: bool = True) -> str:
         rows.append("- " + c["kind"] + " " + c["name"] + (": " + c["description"] if c["description"] else ""))
     if total > len(shown):
         rows.append("- " + str(total - len(shown)) + " more cards in " + str(auth.home() / "plugins"))
-    from freehand.computer_use import state as cua_state
-    cua_row = cua_state.capability_line(own_command() + " cua help")
-    if cua_row:
-        rows.append(cua_row)
+    rows.extend(addons.capability_lines())
     for s in skills(cwd, project):
         if s["model_invocation"]:
             continue

@@ -172,13 +172,7 @@ def chatgpt() -> dict[str, Any]:
     return {**base, "state": "ok", "plan": str(snapshot.get("planType") or ""), "windows": windows}
 
 
-def commandcode() -> dict[str, Any]:
-    """The Command Code plan's windows, read from its own account endpoints with the key this conversation uses."""
-    from freehand import ccmeter
-    return ccmeter.limits()
-
-
-READERS: dict[str, Callable[[], dict[str, Any]]] = {"chatgpt": chatgpt, "commandcode": commandcode}
+READERS: dict[str, Callable[[], dict[str, Any]]] = {"chatgpt": chatgpt}
 
 
 INSTALLERS: dict[str, Callable[[], dict[str, Any]]] = {"chatgpt": install_codex}
@@ -198,6 +192,9 @@ def install(service: str) -> dict[str, Any]:
 def read(service: str, fresh: bool = False) -> dict[str, Any] | None:
     """The limits of one service, or None when nothing can report them. Cached for a minute unless *fresh*."""
     reader = READERS.get(service)
+    if reader is None:
+        from freehand import addons
+        reader = addons.limits_reader(service)
     if reader is None:
         return None
     now = time.time()

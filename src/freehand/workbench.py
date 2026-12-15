@@ -351,6 +351,10 @@ class Workbench:
                 require(not locked(record["path"]), "A session is working in this folder.", 409)
 
     def get(self, action: str, data: dict) -> dict:
+        from freehand import addons
+        plugin = addons.workbench_action(action)
+        if plugin is not None:
+            return plugin(data)
         if action == "connections":
             from freehand import connections
             return connections.overview()
@@ -408,13 +412,6 @@ class Workbench:
                 rows.append(row)
             return {"items": rows,
               "note": "Local session estimates, not a provider bill or remaining subscription quota."}
-        if action == "commandcode":      # the meter above the composer: plan, spend, tok/s, cache hit
-            from freehand import ccmeter
-            require(isinstance(data.get("session") or "", str), "Invalid session ID.")
-            return ccmeter.status(str(data.get("session") or ""), data.get("fresh") == "1")
-        if action == "tokens":            # the drawer: one conversation's tokens, spelled out
-            from freehand import ccmeter
-            return ccmeter.breakdown(str(data.get("session") or ""))
         if action == "limits":
             rows = []
             for cred in self.hub.credentials():      # a service nothing can report on has no row: none is made up
@@ -516,6 +513,10 @@ class Workbench:
         return None
 
     def post(self, action: str, data: dict) -> dict:
+        from freehand import addons
+        plugin = addons.workbench_action(action)
+        if plugin is not None:
+            return plugin(data)
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
         with self.lock:

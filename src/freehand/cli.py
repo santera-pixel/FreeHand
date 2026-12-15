@@ -964,16 +964,10 @@ def cmd_see(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-def cmd_cua(args: argparse.Namespace) -> int:
-    """Computer Use model commands, reached from bash (`freehand cua ...`)."""
-    from freehand.computer_use.cli import cua_main
-    return cua_main(args.args)
-
-
-def cmd_computer_use(args: argparse.Namespace) -> int:
-    """Computer Use setup commands for the person (`freehand computer-use ...`)."""
-    from freehand.computer_use.cli import admin_main
-    return admin_main(args.args)
+def cmd_addons(args: argparse.Namespace) -> int:
+    """Add-ons: list, install, remove, enable, disable, update, doctor, up, env."""
+    from freehand import addons
+    return addons.cli_main(args.args)
 
 
 def cmd_acp(args: argparse.Namespace) -> int:
@@ -1358,6 +1352,9 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("arguments", nargs="?", default="{}")
     for x in (t, c):
         x.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server (default 120)")
+    p = sub.add_parser("addons", help="Add-ons: list, install, remove, enable, disable, update, doctor, up, env")
+    p.add_argument("args", nargs=argparse.REMAINDER, help="run `freehand addons help` for usage")
+    p.set_defaults(func=cmd_addons)
     p = sub.add_parser("see", help="attach an image to this session so the model sees it next turn")
     p.add_argument("paths", metavar="PATH", nargs="+", help="image file(s) to attach")
     p.add_argument("--info", action="store_true", help="report name, size and in-context state without attaching")
@@ -1366,12 +1363,6 @@ def main(argv: list[str] | None = None) -> int:
     see_detail.add_argument("--low", dest="detail", action="store_const", const="low", help="cheap gist detail")
     p.add_argument("--session", metavar="DIR", help="session directory (default: $FREEHAND_SESSION)")
     p.set_defaults(func=cmd_see, detail=None)
-    p = sub.add_parser("cua", help="Computer Use model commands: help, apps, windows, see, run, status, release, stop")
-    p.add_argument("args", nargs=argparse.REMAINDER, help="run `freehand cua help` for usage")
-    p.set_defaults(func=cmd_cua)
-    p = sub.add_parser("computer-use", help="Computer Use setup: enable, disable, allow, revoke, grants, apps, status")
-    p.add_argument("args", nargs=argparse.REMAINDER, help="run `freehand computer-use help` for usage")
-    p.set_defaults(func=cmd_computer_use)
     sub.add_parser("acp", help="ACP v1 agent over stdio for editors and other clients").set_defaults(func=cmd_acp)
     p = sub.add_parser("web", help="the interface in a browser window, served to this machine only")
     p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")
@@ -1404,6 +1395,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--model", help=f"model slug (default: preset model, or {CHECK_MODEL} on ChatGPT)")
     p.add_argument("--effort", default="low", choices=["low", "medium", "high"], help="reasoning effort (default low)")
     p.set_defaults(func=cmd_check)
+    from freehand import addons
+    addons.add_cli(sub)
     commands = set(sub.choices)
     rest, first = first_message(sys.argv[1:] if argv is None else list(argv), commands)
     args = parse(parser, rest)
