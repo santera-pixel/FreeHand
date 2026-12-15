@@ -2,7 +2,7 @@
 "use strict";
 (() => {
   const sections = [["files", "Files", "文件"], ["git", "Git", "Git"], ["terminal", "Terminal", "终端"],
-    ["preview", "Web preview", "网页预览"], ["dons", "dons studio", "dons studio"], ["tasks", "Activity", "活动"], ["workspaces", "Workspaces", "工作空间"],
+    ["preview", "Web preview", "网页预览"], ["dons", "dons studio", "dons studio"], ["senses", "Senses", "感知"], ["tasks", "Activity", "活动"], ["workspaces", "Workspaces", "工作空间"],
     ["usage", "Usage", "用量"], ["tokens", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
@@ -924,6 +924,46 @@
           () => window.open(frame.src, "_blank", "noopener,noreferrer")));
       form.addEventListener("submit", (event) => { event.preventDefault(); load(); });
       body.replaceChildren(form, stage, problem);
+      load();
+    },
+    async senses(body) {
+      // The Senses panel is a local service (127.0.0.1:8765): quota deck, composer and perceptions for the
+      // Gemini video/audio free tier. When it is not running the tab explains how to start it.
+      const base = () => {
+        try {
+          const u = new URL(recall("freehand.sensesURL", "http://127.0.0.1:8765/"));
+          if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("bad");
+          return u;
+        } catch (e) { return new URL("http://127.0.0.1:8765/"); }
+      };
+      const embed = (u) => { const next = new URL(u); next.searchParams.set("embed", "1"); return next.href; };
+      const frame = el("iframe", "dev-preview senses-frame");
+      frame.title = "Senses";
+      frame.setAttribute("sandbox", "allow-scripts allow-forms allow-same-origin allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox");
+      frame.referrerPolicy = "no-referrer";
+      const stage = el("div", "preview-stage senses-stage");
+      const note = el("div", "senses-offline");
+      note.innerHTML = `<p class="senses-offline-title">${tr("Senses is not running", "Senses 尚未运行")}</p>`
+        + `<p>${tr("The Senses panel is a local service on this machine — the Gemini free-tier perception layer: the quota deck, the composer, and every perception with what was asked and what the model described.",
+          "Senses 面板是本机的本地服务（Gemini 免费额度感知层）。")}</p>`
+        + `<p>${tr("Start it in a terminal, then press Try again:", "请在终端启动后点击重试：")}</p>`
+        + `<pre class="senses-cmd">py "D:\New folder\senses\senses.py" up</pre>`
+        + `<p class="senses-offline-hint">${tr("It answers on 127.0.0.1:8765. Every perception the agent runs with the senses CLI appears here too.",
+          "它监听 127.0.0.1:8765。")}</p>`;
+      const actions = el("div", "senses-actions");
+      actions.append(button(tr("Try again", "重试"), () => load()),
+        button(tr("Open in your browser", "在浏览器中打开"), () => window.open(embed(base()), "_blank", "noopener,noreferrer")));
+      async function load() {
+        let up = false;
+        try {
+          const r = await fetch(new URL("api/pulse", base()), { cache: "no-store" });
+          up = r.ok && Boolean((await r.json()).ok);
+        } catch (e) { up = false; }
+        if (!active(body)) return;
+        if (up) { frame.src = embed(base()); stage.replaceChildren(frame); }
+        else stage.replaceChildren(note, actions);
+      }
+      body.replaceChildren(stage);
       load();
     },
     async preview(body, sid) {

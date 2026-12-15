@@ -1,0 +1,31 @@
+/* Senses: a drawer tab embedding the local Senses panel (127.0.0.1:8765) and a header button that opens it. */
+#senses.senses-trigger { position: relative; width: 30px; height: 30px; display: grid; place-items: center; flex: none;
+  padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.senses-glyph { width: 19px; height: 19px; display: block; transition: color .25s ease, transform .25s ease; }
+.senses-glyph svg { width: 19px; height: 19px; display: block; }
+#senses.armed .senses-glyph { color: color-mix(in srgb, var(--ink) 72%, transparent); }
+#senses:hover .senses-glyph { color: var(--accent, var(--ink)); }
+#senses.live .senses-glyph { color: var(--accent); animation: senses-breathe 1.6s ease-in-out infinite; }
+#senses.down .senses-glyph { opacity: .45; }
+.senses-dot { position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg); animation: senses-pulse 1.2s ease-in-out infinite; }
+.senses-n { position: absolute; right: -2px; top: -5px; min-width: 12px; height: 12px; padding: 0 3px; border-radius: 6px;
+  background: var(--accent); color: var(--bg); font-size: 8.5px; font-weight: 700; line-height: 12px; text-align: center; }
+#senses .senses-dot[hidden], #senses .senses-n[hidden] { display: none; }
+@keyframes senses-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+@keyframes senses-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { #senses.live .senses-glyph, .senses-dot { animation: none; } }
+
+#drawer-body:has(> .workbench[data-section="senses"]) { padding: 0; display: flex; flex-direction: column; }
+.workbench[data-section="senses"] { flex: 1; gap: 0; padding: 0; min-height: 0; display: flex; flex-direction: column; }
+.preview-stage.senses-stage { flex: 1; min-height: 0; display: flex; }
+.preview-stage.senses-stage .senses-frame { flex: 1; width: 100%; height: 100%; min-height: 0; border: 0; border-radius: 0;
+  margin: 0; display: block; background: var(--bg); }
+.senses-offline { margin: 14px 16px; padding: 14px 16px; border: 1px solid var(--hair); border-radius: 12px;
+  background: var(--raised); color: var(--soft); font-size: 12.5px; line-height: 1.55; }
+.senses-offline p { margin: 0 0 6px; }
+.senses-offline-title { font-weight: 600; color: var(--ink); }
+.senses-offline-hint { color: var(--muted); }
+.senses-cmd { margin: 6px 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--hair);
+  font-family: ui-monospace, monospace; font-size: 11.5px; overflow-x: auto; white-space: pre; }
+.senses-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }

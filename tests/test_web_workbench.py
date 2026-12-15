@@ -190,7 +190,7 @@ def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, ch
     # the side panel's tabs
     chrome_page.eval("freehandPanels.openPanel('git')")
     chrome_page.wait_for("[...document.querySelectorAll('.drawer-tabs button')].map((b) => b.textContent).join() "
-                         "=== 'Changes,Files,Git,Preview'")
+                         "=== 'Changes,Files,Git,Preview,Senses,dons,Usage'")
     # the workbench's pages are in the settings window, and a question it asks opens over it
     chrome_page.eval("void openSettings('trash')")
     chrome_page.wait_for("Boolean(document.querySelector('dialog.settings .workbench[data-section=trash]'))")
@@ -374,3 +374,48 @@ def test_a_turn_says_what_it_is_doing():
     now = doing({"type": "model_call"}, doing({"type": "tool_end"}, now))
     assert now == {"kind": "thinking", "label": "Build the site"}
     assert doing({"type": "turn_end"}, now) is None
+
+
+def test_senses_tab_embeds_the_local_panel_and_explains_when_it_is_down(client, chrome_page):
+    """The Senses tab is a drawer tab like dons studio; a header button opens it; no service = a how-to."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Stub(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path.startswith("/api/pulse"):
+                body, kind = b'{"ok": true, "running": 0, "waiting": 2, "has_key": true}', "application/json"
+            else:
+                body = b"<!doctype html><title>senses stub</title><p id='senses-stub'>senses panel stub</p>"
+                kind = "text/html"
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    stub = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+    threading.Thread(target=stub.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    try:
+        sid = create(client)
+        start(chrome_page, client, sid)
+        assert chrome_page.eval("Boolean(document.querySelector('#senses.senses-trigger'))")
+        url = f"http://127.0.0.1:{stub.server_address[1]}/"
+        chrome_page.eval(f"keep('freehand.sensesURL', {json.dumps(url)})")
+        chrome_page.eval("freehandWorkbench.open('senses')")
+        chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=\"senses\"] .senses-frame'))")
+        assert "embed=1" in chrome_page.eval("document.querySelector('.senses-frame').src")
+        chrome_page.wait_for("Boolean(document.querySelector('.drawer-tabs [data-panel=\"senses\"]'))")
+        chrome_page.eval("keep('freehand.sensesURL', 'http://127.0.0.1:9/')")
+        chrome_page.eval("freehandWorkbench.open('senses')")
+        chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=\"senses\"] .senses-offline'))")
+        text = chrome_page.eval("document.querySelector('.senses-offline').textContent")
+        assert "senses.py" in text and "8765" in text
+        assert not chrome_page.exceptions
+    finally:
+        stub.shutdown()
+        stub.server_close()
