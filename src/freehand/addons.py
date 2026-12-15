@@ -139,7 +139,7 @@ def enabled_addons() -> list[Addon]:
 # ---- what an enabled add-on contributes, read from manifests alone (no add-on code runs for these) ---------------- #
 
 def cards() -> list[dict[str, str]]:
-    return [a.card() for a in enabled_addons()]
+    return [a.card() for a in enabled_addons() if a.manifest.get("card") is not False]
 
 
 def mcp_servers() -> dict[str, dict[str, Any]]:

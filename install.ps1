@@ -6,7 +6,7 @@
 # Run it again, or `freehand update`, to upgrade.
 $ErrorActionPreference = "Stop"
 
-$spec = if ($env:FREEHAND_INSTALL_SPEC) { $env:FREEHAND_INSTALL_SPEC } else { "git+https://github.com/microsoft/FreeHand" }
+$spec = if ($env:FREEHAND_INSTALL_SPEC) { $env:FREEHAND_INSTALL_SPEC } else { "git+https://github.com/santera-pixel/FreeHand" }
 $callerPath = $env:PATH
 
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {

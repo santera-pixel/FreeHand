@@ -180,10 +180,49 @@ freehand mcp                       # the description is shown beside each server
 The model lists a server's tools when it wants them, so no tool description is in the context before that, and a
 session without servers starts as it always did.
 
+## Add-ons
+
+An add-on is a folder in `~/.freehand/addons/<id>/` with an `addon.json` manifest. Freehand wires what the manifest
+declares when it starts: a capability row in the system prompt, skills, MCP servers, hooks, PATH shims, browser
+assets, HTTP routes, workbench actions, limits readers, credential rows, session services and CLI commands. Paths
+are written as `${addon}`, `${freehand_home}`, `${python}`, `${pythonw}`, `${node}` or `${env:NAME}` and expanded
+where they are used, so a clone can live anywhere.
+
+```bash
+freehand addons install https://github.com/santera-pixel/q-freehand-addon   # cloned into ~/.freehand/addons/
+freehand addons list
+freehand addons doctor
+freehand addons update
+freehand addons disable q
+freehand addons remove q
+freehand addons env --install       # put ~/.freehand/bin (the CLI shims) on PATH
+freehand addons up senses           # start an add-on's local service
+```
+
+```json
+{
+  "id": "senses", "name": "senses", "kind": "CLI",
+  "description": "Watch video and hear audio through Gemini.",
+  "call": "senses watch FILE",
+  "bin": { "senses": ["${python}", "${addon}/senses.py"] },
+  "service": { "start": ["${python}", "${addon}/senses.py", "up"], "port": 8765 },
+  "web": { "scripts": ["panel.js"], "styles": ["panel.css"], "connect": ["http://127.0.0.1:8765"] },
+  "python": "addon.py"
+}
+```
+
+A manifest may also declare `mcp` servers, `hooks`, `skills` folders, `session_services`, `service_labels`,
+`requires` (`commands`, `env`, `python` packages) and `"card": false` to stay out of the capability block. A Python
+entry is `addon.py` with `register(api)`: `api` offers `route`, `workbench_action`, `limits_reader`, `credentials`,
+`cli`, `capability_line` and `csp`. Browser scripts use `window.FreehandAddons` (`registerPanel`, `headerButton`,
+`onSession`, `onState`, `onSettings`). The host and the manifest reference live at
+[santera-pixel/freehand-addons](https://github.com/santera-pixel/freehand-addons).
+
 ## Capability cards
 
 Freehand reads skills, MCP servers and hooks by itself. A card covers everything else this machine has: a
-command-line tool, a local service, a script. One Markdown file per module in `~/.freehand/plugins/`:
+command-line tool, a local service, a script. One Markdown file per module in `~/.freehand/plugins/` (an
+add-on's `addon.json` declares the same fields and is read the same way):
 
 ```markdown
 ---

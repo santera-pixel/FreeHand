@@ -1,3 +1,5 @@
+> **This is a fork of [microsoft/FreeHand](https://github.com/microsoft/FreeHand).** It keeps upstream FreeHand and adds native Windows support, an add-on host that loads modules from `~/.freehand/addons/`, and `freehand see`. `freehand update` follows this fork. Read [docs/fork.md](docs/fork.md) for what changed and why.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg?v=bold-2">
