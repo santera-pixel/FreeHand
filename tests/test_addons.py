@@ -115,6 +115,8 @@ def test_install_wires_every_contribution(tmp_path, isolated_home, registry):
     assert "- CLI Demo: A demo add-on." in block
     assert "- MCP demo-mcp: A demo add-on." in block
     assert "- CLI Demo Extra: reachable from bash" in block
+    assert "CAPABILITIES.md" in block and "/<id>/README.md" in block
+    assert "shows one tool's input schema" in block
 
 
 def test_disable_enable_remove(tmp_path, isolated_home, registry):

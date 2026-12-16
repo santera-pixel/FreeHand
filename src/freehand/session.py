@@ -1140,12 +1140,16 @@ def capabilities(cwd: Path, project: bool = True) -> str:
     hint = ""
     if servers:
         command = own_command() + " mcp"
-        hint = ("MCP servers are reached from bash: `" + command + " tools <server>` lists a server's tools, and `"
-                + command + " call <server> <tool> '<JSON arguments>'` calls one." + chr(10))
+        hint = ("MCP servers are reached from bash: `" + command + " tools <server>` lists a server's tools, `"
+                + command + " tools <server> <tool>` shows one tool's input schema, and `" + command
+                + " call <server> <tool> '<JSON arguments>'` calls one." + chr(10))
     sep = chr(10)
+    # Where the details live on disk, so a session reads one guide instead of exploring the add-on folder.
+    guides = ("Full reference on disk: " + str(auth.home() / "CAPABILITIES.md") + " (each module, its gotchas and "
+              "examples). Add-on guides: " + str(auth.home() / "addons") + "/<id>/README.md." + sep)
     return (sep + "<capabilities>" + sep
             + "What this installation has beyond bash, reachable now. Check here before asking the person what a "
-              "tool, module or plugin is." + sep + hint
+              "tool, module or plugin is." + sep + hint + guides
             + sep.join(rows) + sep + "</capabilities>" + sep)
 
 
