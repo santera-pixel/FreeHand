@@ -284,6 +284,27 @@ def test_live_commands_fold_into_one_summary_line_and_thinking_stays_out():
     assert ui.command_kind("rg -n foo src") == "search" and ui.command_kind("python3 x.py") == "run"
 
 
+def test_live_parallel_commands_apply_results_by_call_id():
+    """Two commands running at once are shown by call id even when their results arrive out of order."""
+    buf = io.StringIO()
+    r = ui.Renderer(Console(file=buf, force_terminal=False, width=100, highlight=False), live=True)
+    calls = [("first", "boom-one"), ("second", "boom-two"), ("third", "boom-three")]
+    for k, (cmd, _) in enumerate(calls, 1):
+        r("tool_start", {"name": "bash", "args": {"command": cmd},
+                         "call_id": f"call_bash_{k}", "index": k})
+    for k in (2, 1, 3):
+        cmd, boom = calls[k - 1]
+        r("tool_end", {"name": "bash", "args": {"command": cmd}, "call_id": f"call_bash_{k}", "index": k,
+                       "result": f"{boom}\n[exit 1, 0.1s]"})
+    r("stream", {"event": "response.output_text.delta", "data": {"delta": "Done.\n"}})
+    r("stream", {"event": "response.completed", "data": {}})
+    out = buf.getvalue()
+    places = [out.index(f"$ {cmd}") for cmd, _ in calls]
+    booms = [out.index(boom) for _, boom in calls]
+    assert places == sorted(places), out
+    assert all(places[i] < booms[i] < places[i + 1] for i in range(2)), out
+
+
 @pytest.mark.parametrize("command, kind", [
     ("cat > calc.py << 'EOF'\ndef add(a, b):\n    return a + b\nEOF\n", "run"),   # Claude Haiku's edit, read as "Read"
     ("cat a >> b", "run"), ("echo x | tee out.txt", "run"), ("sed -i '' 's/a/b/' f.py", "run"),

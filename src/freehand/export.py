@@ -137,15 +137,16 @@ def timeline(d: Path, events: Iterable[dict[str, Any]] | None = None, first: int
 
 
 def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
-    pending: dict[str, Any] | None = None
+    pending: list[dict[str, Any]] = []
     # Only old, clipped entries need a (potentially large) transcript to recover the missing text.
     known = None
     for ev in events:
         kind = ev.get("kind")
-        if kind in ("user", "interrupt", "assistant", "rewind") and pending:   # a tool call that never got a result
-            pending["stopped"] = kind == "interrupt"
-            yield pending
-            pending = None
+        if kind in ("user", "interrupt", "assistant", "rewind") and pending:   # tool calls that never got a result
+            for p in pending:
+                p["stopped"] = kind == "interrupt"
+                yield p
+            pending = []
         if kind == "user":
             text = str(ev.get("text", ""))
             if ev.get("context_only"):
@@ -161,23 +162,24 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
             yield {"kind": "assistant", "text": whole or text, "partial": len(text) == OLD_TEXT_CUT and not whole,
                    "ts": ev.get("ts")}
         elif kind == "tool_call":
-            if pending:
-                yield pending
             raw = str(ev.get("args") or "")
             if len(raw) == 3000 and known is None:
                 known = _known_calls(d)
             args = _args(raw, known)
             if ev.get("tool") == "finish":          # sessions recorded while the model ended a task with finish
-                pending = None
+                for p in pending:
+                    yield p
+                pending = []
                 yield {"kind": "finish", "summary": str(args.get("summary", "")), "partial": bool(args.get("_partial")),
                        "ts": ev.get("ts")}
             else:
-                pending = {"kind": str(ev.get("tool")), "args": args, "result": None}
+                pending.append({"kind": str(ev.get("tool")), "args": args, "result": None})
         elif kind == "tool_result":
-            if pending and pending["kind"] == ev.get("tool"):
-                pending["result"] = ev
-                yield pending
-                pending = None
+            at = next((i for i, p in enumerate(pending) if p["kind"] == ev.get("tool")), None)
+            if at is not None:
+                p = pending.pop(at)
+                p["result"] = ev
+                yield p
         elif kind == "transcript_edit":
             yield {"kind": "edit", "you": ev.get("when") == "between turns", "before": ev.get("items_before"),
                    "after": ev.get("items_after"), "tokens_before": ev.get("tokens_before"),
@@ -200,8 +202,8 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
                    "ts": ev.get("ts")}
         elif kind == "model_call":
             yield {"kind": "step", **{k: ev.get(k) for k in ("model", "input_tokens", "cached_tokens", "output_tokens")}}
-    if pending:
-        yield pending
+    for p in pending:
+        yield p
 
 
 def bash_output(entry: dict[str, Any]) -> str:

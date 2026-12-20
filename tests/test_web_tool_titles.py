@@ -110,3 +110,21 @@ def test_multiple_command_groups_have_no_count_headers_live_or_in_history(page):
     ui.click(page, "[data-kind=tool] > summary")
     assert page.eval(f"{STEP}.querySelector('.raw-command').checkVisibility()")
     assert page.eval(f"{STEP}.querySelector('.tool-output').textContent") == "passed"
+
+
+def test_parallel_commands_stream_and_end_by_call_id(page):
+    page.eval("setState({busy:true,model:'fake',project:null}); show({type:'user',text:'Run two',n:0}); "
+              "show({type:'model_call'}); "
+              "show({type:'tool_start',name:'bash',args:{command:'echo one',description:'First command'},"
+              "call_id:'c1',index:1}); "
+              "show({type:'tool_start',name:'bash',args:{command:'echo two',description:'Second command'},"
+              "call_id:'c2',index:2}); "
+              "show({type:'tool_output',delta:'out-one',call_id:'c1'}); "
+              "show({type:'tool_output',delta:'out-two',call_id:'c2'})")
+    boxes = ("[...document.querySelectorAll('[data-kind=tool]')].map(n => "
+             "[n.querySelector('summary .cmd').textContent, n.querySelector('.tool-output').textContent])")
+    assert page.eval(boxes) == [["First command", "out-one"], ["Second command", "out-two"]]
+    page.eval("show({type:'tool_end',name:'bash',ok:true,status:'0.1s',output:'done-two',call_id:'c2'}); "
+              "show({type:'tool_end',name:'bash',ok:true,status:'0.1s',output:'done-one',call_id:'c1'})")
+    assert page.eval(boxes) == [["First command", "done-one"], ["Second command", "done-two"]]
+    assert page.eval("view.tools.size") == 0 and page.eval("view.tool") is None

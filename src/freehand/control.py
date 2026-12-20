@@ -323,7 +323,7 @@ class Controller:
         self.shell_proc: list[Any] | None = None       # the `!command` running, for Esc to stop
         self.shell_cancel: threading.Event | None = None
         self.pending: dict[str, Any] = {}       # settings chosen mid-turn take effect once it is over
-        self.tail: threading.Event | None = None          # set to stop reading the running command's output
+        self.tails: dict[Any, dict[str, Any]] = {}       # active output tails by call key: stop event, call_id
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/branch
         self.retry: dict[str, Any] | None = None
         self.doing: dict[str, Any] | None = None          # what a working turn is at now, for Activity to show
@@ -584,16 +584,28 @@ class Controller:
             elif event in ("response.output_item.done", "response.completed", "response.reasoning_summary_part.done"):
                 self.emit({"type": "block_end"})
         elif kind == "tool_start":
-            self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
+            self._turn_tools += 1
+            event = {"type": "tool_start", "name": data["name"], "args": data["args"]}
+            for key in ("call_id", "index"):
+                if data.get(key) is not None:
+                    event[key] = data[key]
+            self.emit(event)
             if data["name"] == "bash":
-                self.follow_output()
+                self.follow_output(data.get("output"), self._tool_key(data), data.get("call_id"))
         elif kind == "tool_end":
-            if self.tail:
-                self.tail.set()
+            key = self._tool_key(data)
+            if key is not None:
+                self._stop_tail(key)
+            else:
+                self._stop_all_tails()
             output, ok, status = str(data["result"]), True, ""
             if data["name"] == "bash":
                 output, ok, status = ui.bash_parts(output)
-            self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
+            event = {"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status}
+            for key in ("call_id", "index"):
+                if data.get(key) is not None:
+                    event[key] = data[key]
+            self.emit(event)
         elif kind == "compaction_start":
             self.emit({"type": kind})
         elif kind in ("compaction", "compaction_failed"):
@@ -615,35 +627,60 @@ class Controller:
             self._said = ""
             self.emit({"type": kind, **data})
 
-    def follow_output(self) -> None:
+    @staticmethod
+    def _tool_key(data: dict[str, Any]) -> Any:
+        if data.get("call_id") is not None:
+            return data["call_id"]
+        if data.get("index") is not None:
+            return data["index"]
+        return None
+
+    def _stop_tail(self, key: Any) -> None:
+        item = self.tails.pop(key, None)
+        if item:
+            item["stop"].set()
+
+    def _stop_all_tails(self) -> None:
+        for item in list(self.tails.values()):
+            item["stop"].set()
+        self.tails.clear()
+
+    def follow_output(self, path: str | None = None, key: Any = None,
+                      call_id: Any = None) -> None:
         """While a command runs, pass on what it prints. The runtime writes a command's output to a file of its own
         as it comes; that file is read here, so the runtime does not have to know anybody is watching."""
         out_dir = self.agent.out_dir
-        try:
-            before = set(os.listdir(out_dir))
-        except OSError:
-            return
-        stop = self.tail = threading.Event()
+        stop = threading.Event()
+        key = key if key is not None else object()
+        self.tails[key] = {"stop": stop, "call_id": call_id}
+        target = Path(path) if path else None
+        before: set[str] = set()
+        if target is None:
+            try:
+                before = set(os.listdir(out_dir))
+            except OSError:
+                pass
 
         def read() -> None:
-            path, sent, skipped = None, 0, False
+            sent, skipped, pos = 0, False, [0]
             decoder = codecs.getincrementaldecoder("utf-8")("replace")
+            current = target
             while sent < OUTPUT_MAX:
                 done = stop.wait(TAIL_EVERY_S)
-                if path is None:
+                if current is None:
                     try:
                         new = sorted(set(os.listdir(out_dir)) - before)
                     except OSError:
                         new = []
-                    path = out_dir / new[-1] if new else None
-                if path is not None:
+                    current = out_dir / new[-1] if new else None
+                if current is not None:
                     try:
-                        with open(path, "rb") as f:
-                            f.seek(decoder_pos[0])
+                        with open(current, "rb") as f:
+                            f.seek(pos[0])
                             raw = f.read(OUTPUT_MAX * 4)
                     except OSError:
                         raw = b""
-                    decoder_pos[0] += len(raw)
+                    pos[0] += len(raw)
                     text = decoder.decode(raw)
                     if not skipped and "\n" in text:       # the file's first line is the command itself
                         text, skipped = text.split("\n", 1)[1], True
@@ -651,11 +688,13 @@ class Controller:
                         text = ""
                     if text and not done:
                         sent += len(text)
-                        self.emit({"type": "tool_output", "delta": text})
+                        event = {"type": "tool_output", "delta": text}
+                        if call_id is not None:
+                            event["call_id"] = call_id
+                        self.emit(event)
                 if done:
                     return
 
-        decoder_pos = [0]
         threading.Thread(target=read, name="freehand-tail", daemon=True).start()
 
     # ---- turns ---------------------------------------------------------------------------------------------------- #
@@ -778,8 +817,7 @@ class Controller:
                     else:
                         break
         finally:
-            if self.tail:
-                self.tail.set()
+            self._stop_all_tails()
             with self.lock:
                 self.mine()
                 self.busy = False

@@ -1621,3 +1621,33 @@ def test_opening_before_the_assistant_record_is_written_keeps_the_stream(project
     saved = project.request(path)[1]
     assert not saved["said"]
     assert [e["text"] for e in saved["history"] if e["type"] == "assistant"] == [answer]
+
+
+def test_parallel_commands_stream_and_end_with_their_call_ids(project):
+    slow = "echo slow-start; sleep 1; echo slow-end"
+    fast = "echo fast-start; sleep 0.4; echo fast-end"
+    srv = FakeResponses([[call("bash", 1, command=slow), call("bash", 2, command=fast)], [say("Both done.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid, seen = project.request("/api/sessions", {})[1]["id"], []
+        at = f"/api/sessions/{sid}"
+        project.events(sid, seen)
+        project.request(at + "/message", {"text": "run both"})
+        wait_until(lambda: any(e["type"] == "idle" for e in seen), what="the parallel turn")
+    finally:
+        srv.close()
+    starts = [e for e in seen if e["type"] == "tool_start"]
+    assert [e.get("call_id") for e in starts] == ["call_bash_1", "call_bash_2"], starts
+    assert [e.get("index") for e in starts] == [1, 2], starts
+    live = {}
+    for e in seen:
+        if e["type"] == "tool_output":
+            live[e.get("call_id")] = live.get(e.get("call_id"), "") + e.get("delta", "")
+    assert "slow-start" in live.get("call_bash_1", ""), live
+    assert "fast-start" in live.get("call_bash_2", ""), live
+    ends = {e.get("call_id"): e for e in seen if e["type"] == "tool_end"}
+    assert set(ends) == {"call_bash_1", "call_bash_2"}, ends
+    assert "slow-end" in ends["call_bash_1"]["output"] and "fast-end" not in ends["call_bash_1"]["output"]
+    assert "fast-end" in ends["call_bash_2"]["output"] and "slow-end" not in ends["call_bash_2"]["output"]
+    assert ends["call_bash_1"]["ok"] is True and ends["call_bash_2"]["ok"] is True

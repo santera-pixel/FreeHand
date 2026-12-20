@@ -94,7 +94,8 @@ class Conversation:
         self.cancel_done.set()
         self.status = "error"
         self.not_sent = False               # the turn ended before the prompt was recorded
-        self.tool: str | None = None
+        self.tool: str | None = None               # latest tool call id, for events that carry no call key
+        self.tools: dict[Any, dict[str, Any]] = {}  # active calls by call_id/index: id and streamed output
         self.output = ""
         self.finished: threading.Thread | None = None
         ctl.listeners.append(self.event)
@@ -107,18 +108,50 @@ class Conversation:
         if text:
             self.update(sessionUpdate=kind, content={"type": "text", "text": text})
 
+    @staticmethod
+    def _tool_key(event: dict[str, Any]) -> Any:
+        if event.get("call_id") is not None:
+            return event["call_id"]
+        if event.get("index") is not None:
+            return event["index"]
+        return None
+
     def start_tool(self, event: dict[str, Any]) -> None:
-        self.tool = uuid.uuid4().hex
+        tid = uuid.uuid4().hex
+        self.tool = tid
         self.output = ""
+        key = self._tool_key(event)
+        if key is not None:
+            self.tools[key] = {"id": tid, "output": ""}
         args = event.get("args") or {}
         name = event.get("name", "tool")
-        self.update(sessionUpdate="tool_call", toolCallId=self.tool, title=str(args.get("description") or name),
+        self.update(sessionUpdate="tool_call", toolCallId=tid, title=str(args.get("description") or name),
                     kind="execute" if name == "bash" else "other", status="in_progress", rawInput=args)
 
-    def tool_update(self, text: str, status: str) -> None:
-        if self.tool:
-            self.update(sessionUpdate="tool_call_update", toolCallId=self.tool, status=status,
+    def tool_update(self, text: str, status: str, tool_id: str | None = None) -> None:
+        tid = tool_id or self.tool
+        if tid:
+            self.update(sessionUpdate="tool_call_update", toolCallId=tid, status=status,
                         content=[{"type": "content", "content": {"type": "text", "text": text}}])
+
+    def _active_tool(self, event: dict[str, Any]) -> dict[str, Any] | None:
+        key = self._tool_key(event)
+        if key is not None and key in self.tools:
+            return self.tools[key]
+        return {"id": self.tool, "output": self.output} if self.tool else None
+
+    def _finish_active(self, status: str) -> None:
+        """Mark every running tool call failed/stopped when the turn ends with one still open."""
+        seen = set()
+        for item in self.tools.values():
+            if item["id"] not in seen:
+                seen.add(item["id"])
+                self.tool_update(item["output"], status, item["id"])
+        if self.tool and self.tool not in seen:
+            self.tool_update(self.output, status, self.tool)
+        self.tools.clear()
+        self.tool = None
+        self.output = ""
 
     def event(self, event: dict[str, Any]) -> None:
         with self.lock:
@@ -132,12 +165,24 @@ class Conversation:
                 self.text("agent_message_chunk", "\n\n[Retrying the model request; partial output may repeat.]\n\n")
             elif kind == "tool_start":
                 self.start_tool(event)
-            elif kind == "tool_output" and self.tool:
-                self.output = (self.output + event.get("delta", ""))[:control.OUTPUT_MAX]
-                self.tool_update(self.output, "in_progress")
+            elif kind == "tool_output":
+                item = self._active_tool(event)
+                if item:
+                    item["output"] = (item["output"] + event.get("delta", ""))[:control.OUTPUT_MAX]
+                    if item["id"] == self.tool:
+                        self.output = item["output"]
+                    self.tool_update(item["output"], "in_progress", item["id"])
             elif kind == "tool_end":
-                self.tool_update(event.get("output", ""), "completed" if event.get("ok") else "failed")
-                self.tool = None
+                key = self._tool_key(event)
+                item = self.tools.pop(key, None) if key is not None else None
+                if item is None and self.tool:
+                    item = {"id": self.tool, "output": self.output}
+                if item:
+                    self.tool_update(event.get("output", ""), "completed" if event.get("ok") else "failed",
+                                     item["id"])
+                remaining = list(self.tools.values())
+                self.tool = remaining[-1]["id"] if remaining else None
+                self.output = remaining[-1]["output"] if remaining else ""
             elif kind == "turn_end":
                 self.status = event["status"]
                 # only a session another process took first ends in an error with the message handed back
@@ -166,9 +211,7 @@ class Conversation:
                 with self.lock:
                     if not self.cancel_done.is_set():
                         continue
-                    if self.tool:
-                        self.tool_update(self.output, "failed")
-                        self.tool = None
+                    self._finish_active("failed")
                     reasons = {"replied": "end_turn", "done": "end_turn", "stopped_refusal": "refusal",
                                "stopped_max_turns": "max_turn_requests", "context_full": "max_tokens"}
                     if self.not_sent:
@@ -213,15 +256,15 @@ class Conversation:
                                                                             "data": base64.b64encode(data).decode()})
             elif kind == "tool":
                 self.start_tool(event)
-                self.tool_update(event.get("output", ""), "completed" if event.get("ok") else "failed")
+                self.tool_update(event.get("output", ""), "completed" if event.get("ok") else "failed",
+                                 self.tool)
                 self.tool = None
 
     def close(self) -> None:
         self.cancel()
         self.ctl.closed = True
         self.ctl.suggestions.cancel()
-        if self.ctl.tail:
-            self.ctl.tail.set()
+        self.ctl._stop_all_tails()
         if self.finished:
             self.finished.join(10)
         self.broker.close()

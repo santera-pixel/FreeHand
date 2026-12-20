@@ -891,9 +891,11 @@ class Renderer:
         elif kind == "tool_start":
             self.settle()
             self.tool_file, self._tail = data.get("output"), (None, [])
-            self.tool_start(data["name"], data["args"])
+            self.tool_start(data["name"], data["args"], call_id=data.get("call_id"), index=data.get("index"),
+                            output=data.get("output"))
         elif kind == "tool_end":
-            self.tool_end(data["name"], data["args"], str(data["result"]))
+            self.tool_end(data["name"], data["args"], str(data["result"]),
+                          call_id=data.get("call_id"), index=data.get("index"))
         elif kind == "compaction_start":
             self.spinner.start("compacting context")
         elif kind in ("compaction", "compaction_failed"):
@@ -1027,7 +1029,8 @@ class Renderer:
             t.append_text(meta)
         return t
 
-    def tool_start(self, name: str, args: dict[str, Any]) -> None:
+    def tool_start(self, name: str, args: dict[str, Any], call_id: Any = None, index: Any = None,
+                   output: str | None = None) -> None:
         self.close_line()
         self.tool, self.phase, self.phase_t0 = (name, args), "tool", time.time()
         if self.live and name == "bash":
@@ -1039,7 +1042,9 @@ class Renderer:
                 if self.live_blocks:
                     self.c.print(g.block, no_wrap=True, crop=False)
                     g.printed = True
-            g.calls.append({"command": str(args.get("command", "")), "args": args, "result": None})
+            key = call_id if call_id is not None else index
+            g.calls.append({"command": str(args.get("command", "")), "args": args, "result": None,
+                            "key": key, "output": output})
             g.block.changed()
             return
         if self.live:
@@ -1049,15 +1054,22 @@ class Renderer:
         if name == "bash":
             self.spinner.start("running")
 
-    def tool_end(self, name: str, args: dict[str, Any], result: str) -> None:
+    def tool_end(self, name: str, args: dict[str, Any], result: str, call_id: Any = None,
+                 index: Any = None) -> None:
         self.spinner.stop()
         self.tool, self.phase, self.phase_t0 = None, "thinking", time.time()
         self.tool_file, self.heard = None, True
         if name == "bash" and self.live and self.group:
             g = self.group
+            key = call_id if call_id is not None else index
             running = [c for c in g.calls if c["result"] is None]
-            if running:
-                running[0]["result"] = result
+            match = next((c for c in running if key is not None and c.get("key") == key), None)
+            if match is None and running:
+                match = running[0]
+            if match is not None:
+                match["result"] = result
+            still = [c for c in g.calls if c["result"] is None]
+            self.tool_file = still[-1].get("output") if still else None
             body, ok, status = bash_parts(result)
             self.last_output = (Deferred(lambda: self.header(name, args, Text(status, style="dim" if ok else "err"))),
                                 result)
@@ -3346,9 +3358,17 @@ class JsonEvents:
         elif kind == "model_call":
             self.emit({"type": "model_call", "turn": data.get("turn")})
         elif kind == "tool_start":
-            self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
+            event = {"type": "tool_start", "name": data["name"], "args": data["args"]}
+            for key in ("output", "call_id", "index"):
+                if data.get(key) is not None:
+                    event[key] = data[key]
+            self.emit(event)
         elif kind == "tool_end":
-            self.emit({"type": "tool_end", "name": data["name"], "result": str(data["result"])})
+            event = {"type": "tool_end", "name": data["name"], "result": str(data["result"])}
+            for key in ("call_id", "index"):
+                if data.get(key) is not None:
+                    event[key] = data[key]
+            self.emit(event)
         elif kind == "transcript_edit":
             self.emit({"type": "context_edit", **{k: v for k, v in data.items()}})
         elif kind in ("retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed"):
