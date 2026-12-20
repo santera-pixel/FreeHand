@@ -1118,12 +1118,13 @@ def brief(text: str, limit: int = MAX_ABOUT) -> str:
     return cut + "..."
 
 
-def plugin_cards() -> tuple[list[dict[str, str]], int]:
-    """Cards for what FreeHand cannot see by itself: ``$FREEHAND_HOME/plugins/NAME.md`` with name, kind,
-    description, when and call in its front matter. A card is how a command-line module, a service or a browser
-    tool becomes known to every session without a sentence in the person's AGENTS.md. One card per name, the
-    first by file name; a card that cannot be read is skipped rather than allowed to stop a session."""
-    folder = auth.home() / "plugins"
+def capability_cards() -> tuple[list[dict[str, str]], int]:
+    """Cards for what FreeHand cannot see by itself: each add-on's ``addon.json`` fields (name, kind, description,
+    call) and the legacy ``$FREEHAND_HOME/plugins/NAME.md`` cards (the same fields in front matter). A card is
+    how a command-line module, a service or a browser tool becomes known to every session without a sentence in
+    the person's AGENTS.md. One card per name, the first by file name; a card that cannot be read is skipped
+    rather than allowed to stop a session."""
+    folder = auth.home() / "plugins"  # legacy Markdown cards; add-on cards are merged below
     files = sorted(folder.glob("*.md")) if folder.is_dir() else []
     out: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -1161,7 +1162,7 @@ def capabilities(cwd: Path, project: bool = True) -> str:
     for anything FreeHand cannot see by itself, and the skills never offered in the first message. Written once
     when the session starts, so a resume and a compaction both keep it; empty when there is nothing to say."""
     from freehand import addons, mcp
-    cards, total = plugin_cards()
+    cards, total = capability_cards()
     by_name = {c["name"]: c for c in cards}
     servers = mcp.servers(load_settings())
     rows = []
@@ -1178,7 +1179,8 @@ def capabilities(cwd: Path, project: bool = True) -> str:
             continue
         rows.append("- " + c["kind"] + " " + c["name"] + (": " + c["description"] if c["description"] else ""))
     if total > len(shown):
-        rows.append("- " + str(total - len(shown)) + " more cards in " + str(auth.home() / "plugins"))
+        rows.append("- " + str(total - len(shown)) + " more cards; the full list is in "
+                    + str(auth.home() / "CAPABILITIES.md"))
     rows.extend(addons.capability_lines())
     for s in skills(cwd, project):
         if s["model_invocation"]:
@@ -1198,7 +1200,7 @@ def capabilities(cwd: Path, project: bool = True) -> str:
               "examples). Add-on guides: " + str(auth.home() / "addons") + "/<id>/README.md." + sep)
     return (sep + "<capabilities>" + sep
             + "What this installation has beyond bash, reachable now. Check here before asking the person what a "
-              "tool, module or plugin is." + sep + hint + guides
+              "tool, module or add-on is." + sep + hint + guides
             + sep.join(rows) + sep + "</capabilities>" + sep)
 
 

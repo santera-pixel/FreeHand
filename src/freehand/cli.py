@@ -859,7 +859,7 @@ def cmd_capabilities(args: argparse.Namespace) -> int:
     trusted = session.trust(cwd) is True
     block = session.capabilities(cwd, project=trusted)
     if not block:
-        print("Nothing beyond bash: no MCP servers, no cards in " + str(session.auth.home() / "plugins"))
+        print("Nothing beyond bash: no MCP servers, no add-ons in " + str(session.auth.home() / "addons"))
         return 0
     print(block.strip())
     if not trusted:

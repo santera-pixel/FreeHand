@@ -221,27 +221,30 @@ entry is `addon.py` with `register(api)`: `api` offers `route`, `workbench_actio
 ## Capability cards
 
 Freehand reads skills, MCP servers and hooks by itself. A card covers everything else this machine has: a
-command-line tool, a local service, a script. One Markdown file per module in `~/.freehand/plugins/` (an
-add-on's `addon.json` declares the same fields and is read the same way):
+command-line tool, a local service, a script. The card is declared in the add-on's `addon.json` (see
+[Add-ons](#add-ons)):
 
-```markdown
----
-name: dons
-kind: CLI
-description: Web research: search, fetch, crawl, screenshot.
-when: Finding references, documentation or images.
-call: dons search "query" --intent image --max 6
----
-- Runs are ledgered to ~/.dons-harness/runs.json.
+```json
+{
+  "id": "dons", "name": "dons", "kind": "CLI",
+  "description": "Web research: search, fetch, crawl, screenshot.",
+  "when": "Finding references, documentation or images.",
+  "call": "dons search --intent image --max 6",
+  "notes": "Runs are ledgered to ~/.dons-harness/runs.json."
+}
 ```
 
-`name`, `kind`, `description` and `call` are read; the body is free notes. Every session is given the cards in its
+`name`, `kind`, `description` and `call` are shown in the capability block; `when` and `notes` (free text) are shown
+with the card in `CAPABILITIES.md`, and `"card": false` keeps an add-on out of the capability block. Every session is given the cards in its
 system prompt, with nothing to add to `AGENTS.md`. A `kind: MCP` card describes a server that is already in
 `mcp_servers`; a card for a server that is not configured is left out. Skills marked
 `disable-model-invocation: true`, which are never offered in the first message, are listed here too, so the model
 knows they exist when the person names one. A session takes the cards as they are when it starts, and again when
 it is resumed, so a module installed in between is known without starting over. `freehand capabilities` prints
 exactly what a session started here is told.
+
+A legacy Markdown card in `~/.freehand/plugins/NAME.md` is still read: the same fields as front matter and the
+body as notes.
 
 A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
 this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.

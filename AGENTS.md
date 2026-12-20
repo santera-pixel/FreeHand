@@ -47,7 +47,7 @@ When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm ru
   first message's context block in `session.context_block`) is not changed as part of another task. Ask first.
 - Do not add a feature that decides something for the model: no plan mode, todo tool, sub-agent tool, automatic
   compaction or approval prompt.
-- A capability the person installs — a skill, an MCP server, a card in `~/.freehand/plugins/`, a hook — is known to
+- A capability the person installs — a skill, an MCP server, an add-on in `~/.freehand/addons/`, a hook — is known to
   a session without anyone writing it into their `AGENTS.md`. A new kind of capability goes into
   `session.capabilities()` and into the test that proves a session is told about it, or it is not finished.
 - The installed customizations (Command Code meter, memory panel, teamd panels, the dons drawer tab) are committed

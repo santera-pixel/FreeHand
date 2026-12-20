@@ -445,9 +445,9 @@ class Workbench:
 
     def get(self, action: str, data: dict) -> dict:
         from freehand import addons
-        plugin = addons.workbench_action(action)
-        if plugin is not None:
-            return plugin(data)
+        handler = addons.workbench_action(action)
+        if handler is not None:
+            return handler(data)
         if action == "connections":
             from freehand import connections
             return connections.overview()
@@ -610,9 +610,9 @@ class Workbench:
 
     def post(self, action: str, data: dict) -> dict:
         from freehand import addons
-        plugin = addons.workbench_action(action)
-        if plugin is not None:
-            return plugin(data)
+        handler = addons.workbench_action(action)
+        if handler is not None:
+            return handler(data)
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
         with self.lock:
