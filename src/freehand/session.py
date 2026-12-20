@@ -1106,6 +1106,7 @@ def _model_invocation(value: str | None) -> bool:
 
 
 MAX_ABOUT = 180         # one line per capability; the page on disk carries the rest
+MAX_SKILL_ABOUT = 140   # a skill row stays one scannable line; the SKILL.md carries the full description
 MAX_CARDS = 60          # a prompt is not a catalogue; past this the page on disk is the reference
 
 
@@ -1244,7 +1245,8 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
         parts.append(f'<{tag} path="{f}">\n{text.strip()}\n</{tag}>')
     listed = [s for s in skills(cwd, project) if s["model_invocation"]]
     if listed:
-        rows = "\n".join(f"- {s['name']}: {s['description']} ({s['path']})" for s in listed)
+        rows = "\n".join(f"- {s['name']}: {brief(s['description'], MAX_SKILL_ABOUT)} ({s['path']})"
+                          for s in listed)
         parts.append("<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a "
                      f"file when your task matches its description.\n{rows}\n</skills>")
     from freehand import mcp
