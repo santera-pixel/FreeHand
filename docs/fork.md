@@ -7,7 +7,7 @@ remote (`upstream`); `main` here is upstream v0.1.5 plus the work below.
 
 ## Why it exists
 
-Three things upstream does not provide on this machine:
+Four things upstream does not provide on this machine:
 
 1. **The add-on host.** Upstream knows skills, MCP servers and hooks. Everything else a person installs (a CLI with a
    hook, a local service with a panel, a settings switch, a drawer tab) had to be hard-coded into `session.py`,
@@ -17,6 +17,15 @@ Three things upstream does not provide on this machine:
 2. **Native Windows support.** The upstream branch here is `windows-native`: `winpty.py`, `runtime/osutil.py`
    (process jobs, `taskkill` trees, hidden console helpers), Windows install/desktop plumbing, and their tests.
 3. **`freehand see`.** A session can attach an image to the next turn from bash (`freehand see path.png`).
+4. **Agent-aware reasoning effort.** A session whose reasoning effort is `auto` starts at the lowest level the model
+   takes. The agent raises its own effort with `freehand effort LEVEL` for design, root-cause analysis or a fix
+   that should have worked, and `freehand effort auto` returns to the starting level. The harness raises the
+   level by itself after repeated failing commands. The status line after every turn shows what the call used:
+   `effort auto (medium, after failures)`. The companion add-on
+   [agent-effort-freehand-addon](https://github.com/santera-pixel/agent-effort-freehand-addon) adds `fh-effort`
+   (status, raise, report, doctor) and a runnable demo. The settings are in [Configuration](config.md).
+
+   ![Agent-aware effort: a scripted session starts at low, the harness raises it to medium after failed checks, the model raises it to high, then returns to low](fork/agent-effort.png)
 
 The panels and subsystems that used to live in this tree (Memory, Senses, teamd, dons studio, Command Code meter,
 Computer Use) are add-ons now; each lives in its own repository and is installed with `freehand addons install`.
@@ -47,6 +56,7 @@ releases is an ordinary `git fetch upstream && git merge upstream/main` in a clo
 | add-on host | `src/freehand/addons.py`, `web/addons-api.js`, attachments in `cli.py`, `session.py`, `mcp.py`, `hooks.py`, `limits.py`, `ui.py`, `server.py`, `workbench.py`, `web/panels.js`, `web/workbench.js`, `web/app.js` |
 | Windows-native layer | `winpty.py`, `runtime/osutil.py`, `runtime/`, `desktop/`, install and CI scripts |
 | image input | `freehand see` in `cli.py`, `inputs.py`, `prompt.md` |
+| agent-aware reasoning effort | `freehand effort` in `cli.py`, `effort_offered` and `auto_options` in `session.py`, `runtime/agent.py`, `runtime/providers.py`, `ui.py`, `server.py`, `control.py`, `web/app.js`, `docs/config.md` |
 | docs | [Add-ons](usage.md#add-ons), [Capability cards](usage.md#capability-cards), [Configuration](config.md) |
 
 ## What the add-ons look like in the page
@@ -70,6 +80,7 @@ releases is an ordinary `git fetch upstream && git merge upstream/main` in a clo
 | web research studio | [santera-pixel/dons-freehand-addon](https://github.com/santera-pixel/dons-freehand-addon) |
 | desktop app control | [santera-pixel/computer-use-freehand-addon](https://github.com/santera-pixel/computer-use-freehand-addon) |
 | Command Code plan and usage meter | [santera-pixel/command-code-meter-freehand-addon](https://github.com/santera-pixel/command-code-meter-freehand-addon) |
+| effort status, report and a runnable demo | [santera-pixel/agent-effort-freehand-addon](https://github.com/santera-pixel/agent-effort-freehand-addon) |
 
 ## License
 
