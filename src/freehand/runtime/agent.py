@@ -188,6 +188,10 @@ def base_model(model: Any) -> str:
             return low[i:]
     return max((k for k in PRICING if low.endswith("-" + k)), key=len, default=slug)
 
+AUTO_EFFORT = "auto"                    # the agent-aware level: starts at low, raised from bash
+EFFORT_LEVELS = ("none", "low", "medium", "high", "xhigh", "max")
+EFFORT_REQUEST = "effort.request"       # written by `freehand effort LEVEL`, read before the next call
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "model": "gpt-6-astra",
     "api_base": "https://api.openai.com/v1",
@@ -235,7 +239,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
-        "reasoning_effort": "low | medium | high: reasoning effort of every model call",
+        "reasoning_effort": "low | medium | high | ... | auto: reasoning effort of every model call; auto is agent-aware "
+                            "— every call starts at low and the agent raises it with `freehand effort LEVEL`",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",
         "progress_updates": "progress instructions and bounded silence reminders; interactive sessions default to true",
@@ -366,6 +371,22 @@ def see_command() -> str:
         return _osutil.own_command() + " see PATH"
     except Exception:                                  # noqa: BLE001
         return "freehand see PATH"
+
+
+def effort_command() -> str:
+    """The command that sets the agent-aware reasoning effort, through this installation however `freehand` resolves."""
+    try:
+        return _osutil.own_command() + " effort"
+    except Exception:                                  # noqa: BLE001
+        return "freehand effort"
+
+
+def effort_note() -> str:
+    cmd = effort_command()
+    return (chr(10) * 2 + "Reasoning effort is agent-aware: every call starts at `low`. When the work needs more "
+            "thinking, raise it for the next call with `" + cmd + " high` (or `medium`, `max`); the level holds "
+            "for the rest of this user request, and `" + cmd + " auto` returns to `low`. The status line shows the "
+            "effort used.")
 
 
 def image_part(data: bytes) -> dict[str, Any] | None:
@@ -737,6 +758,8 @@ class Agent:
         self.saved_len: int = 0             # number of items in the transcript.json we last wrote
         self.saved_bytes: int = 0           # its size
         self.edited_pending: bool = False   # an edited transcript has not yet been accepted by the API
+        self.request_effort: str | None = None  # the level of the next call in auto mode (shown in the status line)
+        self.auto_effort: str | None = None     # the level the agent raised to for this user request (None = base)
         self.context_est: int | None = None # the estimated context after an edit, until a request reports usage
         self.notes: list[str] = []          # harness notes queued for the next turn
         self.state_loaded = False           # start() has read the session's transcript and metadata
@@ -953,6 +976,8 @@ class Agent:
                        .replace("{see_command}", see_command()))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
+        if self.cfg.get("reasoning_effort") == AUTO_EFFORT:
+            self.prompt += effort_note()
 
     def switch_api(self, model: str, provider: str, **settings: Any) -> None:
         """Interactive, between turns: move the session to another API (a /model pick of a model that another API
@@ -1763,6 +1788,27 @@ class Agent:
                 _osutil.unlock(f)
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
+    def resolve_effort(self) -> str | None:
+        """The effort for the next model call when `reasoning_effort` is `auto`: the level asked for with
+        `freehand effort LEVEL` (sticky for the rest of this user request), else `low`. None when the session has a
+        fixed level; providers then send the configured one."""
+        if str(self.cfg.get("reasoning_effort") or "") != AUTO_EFFORT:
+            self.request_effort = None
+            return None
+        asked = ""
+        path = self.h / EFFORT_REQUEST
+        try:
+            asked = path.read_text(encoding="utf-8").strip().lower()
+            path.unlink()
+        except OSError:
+            pass
+        if asked == AUTO_EFFORT:
+            self.auto_effort = None
+        elif asked in EFFORT_LEVELS:
+            self.auto_effort = asked
+        self.request_effort = self.auto_effort or "low"
+        return self.request_effort
+
     def status_line(self) -> str:
         m = self.meta
         cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
@@ -1770,8 +1816,10 @@ class Agent:
         used = m["last_context_tokens"]
         if self.cfg.get("provider") == _providers.COPILOT and self.context_est is not None:
             used = self.context_est
+        effort = f" | effort {self.request_effort}" if self.request_effort and str(
+            self.cfg.get("reasoning_effort") or "") == AUTO_EFFORT else ""
         return (f"[harness] turn {m['turn']} | context {used:,}{window} tokens | total in {m['input_tokens']:,} "
-                f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "
+                f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost}{effort} | "
                 f"{(now() - m['t0']) / 60:.1f} min elapsed")
 
     def finish(self, status: str, summary: str) -> None:
@@ -1898,7 +1946,10 @@ class Agent:
                 self.items = frozen
                 self.save_transcript()
             self.flush_notes()
-            for text, images in self.take_pending():
+            pending = self.take_pending()
+            if pending:
+                self.auto_effort = None      # a new user message starts again at the agent-aware base level
+            for text, images in pending:
                 message = self.provider.user([{"type": "input_text", "text": text}, *images])
                 self.items.append(message)
                 if rollback is not None:  # A message arrived while the forced summary was running.
@@ -1919,6 +1970,7 @@ class Agent:
                     self.append_note(note)
                     self.journal("progress_reminder", count=progress.sent)
                     self.save_transcript()
+            self.resolve_effort()
             self.observe("model_call", turn=m["turn"])
             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
             try:

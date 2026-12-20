@@ -239,6 +239,7 @@ def write_settings(data: dict[str, Any]) -> None:
     _atomic_write_json(settings_path(), data)
 
 
+AUTO_EFFORT = "auto"          # the agent-aware level: starts at "low", raised from bash for the next calls
 CONNECTION_SETTINGS = ("provider", "gateway", "reasoning_effort", *PROVIDER_SETTINGS)
 
 
@@ -259,8 +260,20 @@ def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]
     return list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
 
 
+def effort_offered(config: dict[str, Any], model: str | None = None) -> list[str]:
+    """What the effort picker offers: the levels the model takes, plus the agent-aware `auto` when it takes `low`
+    (the level auto starts at)."""
+    offered = model_efforts(config, model)
+    return [*offered, AUTO_EFFORT] if "low" in offered and AUTO_EFFORT not in offered else offered
+
+
 def fit_effort(effort: Any, efforts: list[str]) -> Any:
-    """The offered level nearest to *effort*, a higher one on a tie; thinking is never turned off in its place."""
+    """The offered level nearest to *effort*, a higher one on a tie; thinking is never turned off in its place.
+    The agent-aware level `auto` stays when the model offers `low`, the level it starts at."""
+    if effort == AUTO_EFFORT:
+        if not efforts or "low" in efforts:
+            return effort
+        effort = None                      # this model does not take low (auto's starting level): the default's nearest
     if not efforts or effort in efforts:
         return effort
     levels = modelmetadata.LEVELS

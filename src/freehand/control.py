@@ -445,7 +445,7 @@ class Controller:
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
                 "image_max_bytes": attachments.budget(cfg),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
-                "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
+                "efforts": session.effort_offered(cfg, self.pending.get("model") or cfg.get("model")),
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
@@ -806,7 +806,7 @@ class Controller:
         pending, self.pending = self.pending, {}
         for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
             if key == "reasoning_effort":
-                value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
+                value = session.fit_effort(value, session.effort_offered(self.agent.cfg))
             try:
                 self.configure(key, value)
             except ControlError as exc:
@@ -1286,7 +1286,7 @@ class Controller:
         works, it is set when the turn is over: a turn does not change model halfway."""
         if key == "reasoning_effort":
             model = self.pending.get("model") or self.agent.cfg.get("model")
-            offered = session.model_efforts(self.agent.cfg, model)
+            offered = session.effort_offered(self.agent.cfg, model)
             if value not in offered:
                 raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
                                    else f"The reasoning effort of {model} cannot be set.")
@@ -1321,7 +1321,7 @@ class Controller:
         cfg.update(changes)
         session._atomic_write_json(self.dir / "config.json", cfg)
         self.agent.cfg.update(changes)
-        if key == "progress_updates":
+        if key in ("progress_updates", "reasoning_effort"):
             self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
         if key in ("model", "reasoning_effort"):

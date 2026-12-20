@@ -993,6 +993,41 @@ def cmd_see(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_effort(args: argparse.Namespace) -> int:
+    """Set the agent-aware reasoning effort of this session (`freehand effort LEVEL`), read before its next call."""
+    from freehand import session
+
+    home = args.session or os.environ.get("FREEHAND_SESSION")
+    if not home:
+        print("freehand effort: no session here; run it from the agent's bash tool or pass --session DIR.",
+              file=sys.stderr)
+        return 2
+    d = Path(home)
+    try:
+        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cfg = {}
+    mode = str(cfg.get("reasoning_effort") or "")
+    request = d / "effort.request"
+    level = (args.level or "").strip().lower()
+    if not level:
+        asked = request.read_text(encoding="utf-8").strip() if request.is_file() else ""
+        print(f"reasoning effort: {mode or 'unknown'}" + (f" (requested: {asked})" if asked else ""))
+        return 0
+    if mode != session.AUTO_EFFORT:
+        print(f"freehand effort: this session's reasoning effort is {mode or 'unset'}, not auto; pick Auto in the "
+              "effort selector to let the agent raise it.", file=sys.stderr)
+        return 1
+    offered = session.effort_offered(cfg)
+    if level != session.AUTO_EFFORT and level not in offered:
+        print(f"freehand effort: {level!r} is not a reasoning effort this session takes; use "
+              f"{', '.join(offered)}.", file=sys.stderr)
+        return 2
+    request.write_text(level, encoding="utf-8")
+    print(f"reasoning effort: {level} for the next calls" + (" (back to low)" if level == session.AUTO_EFFORT else ""))
+    return 0
+
+
 def cmd_addons(args: argparse.Namespace) -> int:
     """Add-ons: list, install, remove, enable, disable, update, doctor, up, env."""
     from freehand import addons
@@ -1442,6 +1477,12 @@ def main(argv: list[str] | None = None) -> int:
     see_detail.add_argument("--low", dest="detail", action="store_const", const="low", help="cheap gist detail")
     p.add_argument("--session", metavar="DIR", help="session directory (default: $FREEHAND_SESSION)")
     p.set_defaults(func=cmd_see, detail=None)
+    p = sub.add_parser("effort", help="agent-aware reasoning effort: raise or drop the level this session's next calls "
+                                      "use when its effort is auto (`freehand effort high`; `freehand effort auto` "
+                                      "returns to the default low)")
+    p.add_argument("level", nargs="?", help="a level the model takes, or auto (back to the session's default low)")
+    p.add_argument("--session", metavar="DIR", help="session directory (default: $FREEHAND_SESSION)")
+    p.set_defaults(func=cmd_effort)
     sub.add_parser("acp", help="ACP v1 agent over stdio for editors and other clients").set_defaults(func=cmd_acp)
     p = sub.add_parser("web", help="the interface in a browser window, served to this machine only")
     p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")
@@ -1508,7 +1549,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.session_effort and not (args.cont or args.resume is not None):
         probe = session.new_config(cwd, interactive=False,
                                    overrides={k: v for k, v in overrides.items() if k != "reasoning_effort"})
-        offered = session.model_efforts(probe)
+        offered = session.effort_offered(probe)
         if args.session_effort not in offered:
             print(f"{probe.get('model')} takes the reasoning effort {', '.join(offered)}." if offered else
                   f"The reasoning effort of {probe.get('model')} cannot be set.", file=sys.stderr)

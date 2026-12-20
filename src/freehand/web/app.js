@@ -4951,7 +4951,7 @@ function effortsFor(model) {
   if (view.state && model === modelNow() && view.state.efforts) return view.state.efforts;
   if (view.modelEfforts?.[model]) return view.modelEfforts[model];
   if (!view.state && model === view.overview?.model && view.overview?.efforts) return view.overview.efforts;
-  return view.overview?.default_efforts || ["low", "medium", "high", "xhigh", "max"];
+  return view.overview?.default_efforts || ["low", "medium", "high", "xhigh", "max", "auto"];
 }
 // Said, not done quietly: a model that does not take the effort set gets the nearest one it does.
 function effortChange(before, model) {

@@ -326,7 +326,7 @@ class Responses:
         cfg = agent.cfg
         items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
                  for it in self.sendable(imagefiles.outgoing(agent, self.name))]
-        effort = cfg.get("reasoning_effort") or "medium"
+        effort = _effort(agent) or "medium"
         body: dict[str, Any] = {
             "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
@@ -736,6 +736,13 @@ def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[s
     return interleaved or "openrouter.ai" in host, fill_empty
 
 
+def _effort(agent: Any) -> Any:
+    """The effort this request sends: the agent-aware level resolved for this call, else the configured level.
+    `auto` itself never reaches a provider."""
+    eff = getattr(agent, "request_effort", None) or agent.cfg.get("reasoning_effort")
+    return "low" if eff == "auto" else eff
+
+
 def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
     """Use the provider's field names without changing effort levels. `request_extra` overrides these fields."""
     if not effort:
@@ -1017,7 +1024,7 @@ class Chat:
         if cfg.get("max_output_tokens"):
             key = "max_completion_tokens" if slug.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6")) else "max_tokens"
             body[key] = int(cfg["max_output_tokens"])
-        body.update(_chat_effort(cfg.get("reasoning_effort"), host, slug))
+        body.update(_chat_effort(_effort(agent), host, slug))
         body.update(cfg.get("request_extra") or {})            # explicit user fields always win
         return body
 
@@ -1481,7 +1488,7 @@ class Anthropic:
             "model": deployment(model, cfg.get("accounts")), "max_tokens": max_tokens, "system": agent.prompt, "messages": messages,
             "tools": self.tools(agent.tools), "cache_control": {"type": "ephemeral"},
         }
-        effort = str(cfg.get("reasoning_effort") or "medium")
+        effort = str(_effort(agent) or "medium")
         if not old and effort in ("none", "off"):    # Claude has no "none" effort: thinking is turned off instead
             params["thinking"] = {"type": "disabled"}
         elif not old:
@@ -1665,7 +1672,7 @@ class Copilot(Chat):
         if self.bridge is None:
             self.bridge = copilot.Bridge()
         body = {"model": cfg["model"], "prompt": agent.prompt, "items": imagefiles.outgoing(agent, self.name),
-                "tools": agent.tools, "effort": cfg.get("reasoning_effort")}
+                "tools": agent.tools, "effort": _effort(agent)}
         agent.sending(body, "items")
         agent._last_transport = "copilot-sdk"
         agent._resp = self.bridge

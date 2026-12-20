@@ -2509,7 +2509,7 @@ class Interactive:
             self.say(f"Model: {self.agent.cfg['model']}")
             self.status_cmd.trigger()
         elif cmd == "/effort":
-            offered = session.model_efforts(self.agent.cfg)
+            offered = session.effort_offered(self.agent.cfg)
             model = self.agent.cfg.get("model")
             if not offered:
                 self.say(f"The reasoning effort of {model} cannot be set.", "dim")
@@ -2524,6 +2524,7 @@ class Interactive:
                 arg = offered[pick] if pick is not None else ""
             if arg in offered:
                 self.set_config("reasoning_effort", arg)
+                self.agent.load_prompt()          # the auto note is part of the prompt
             elif arg:
                 self.say(f"{model} takes the effort {efforts_text(offered)}", "err")
             self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")
@@ -3163,7 +3164,7 @@ def models_reply(cfg: dict[str, Any]) -> dict[str, Any]:
     listed model takes at this service."""
     models = offered_models(cfg)
     return {"models": models, "current": cfg.get("model"), "models_scope": models_scope(cfg),
-            "efforts": {name: session.model_efforts(cfg, name) for name in models if isinstance(name, str)}}
+            "efforts": {name: session.effort_offered(cfg, name) for name in models if isinstance(name, str)}}
 
 
 def models_now(cfg: dict[str, Any]) -> list[str]:
