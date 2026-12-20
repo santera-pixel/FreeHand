@@ -30,7 +30,10 @@ replaced by defaults and never written over.
 |---|---|---|---|
 | `provider` | `openai-responses`, `anthropic`, `openai-chat` | `openai-responses` | the API of new sessions; `--provider` overrides it for one |
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
-| `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max` | `high` | written by `/effort`; `--effort` overrides it |
+| `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max`, `auto` | `high` | written by `/effort`; `--effort` overrides it. `auto` is agent-aware effort (see [Reasoning effort](#reasoning-effort)) |
+| `effort_auto_base` | a level the model takes | the lowest offered level | `auto` sessions start here and `freehand effort auto` returns here |
+| `effort_auto_levels` | a list of levels | written by FreeHand | the levels the session accepts; set when the session is created or its effort picker changes |
+| `effort_prompt` | `true`, `false` | `true` | `false` leaves the static `## Reasoning effort` prompt section out |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
 | `api_base` | a URL | the provider's own | final API URL (no redirects); OpenAI URLs include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
@@ -200,6 +203,17 @@ For providers with an effort field, Freehand sends the selected `reasoning_effor
 upgrade or downgrade levels to fit a model. An unsupported level can return a provider error; choose a supported
 level explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
 have a numeric or named effort control. For Chat Completions, `request_extra` remains an explicit wire override.
+
+The effort pickers offer `auto` as well. In `auto` mode the effort is agent-aware: each call starts at the
+session's base level (`effort_auto_base`, by default the lowest level the model offers) and the agent can raise it
+for the rest of the current user request with `freehand effort LEVEL` (for example `freehand effort high`), which
+writes `effort.request` in the session directory; `freehand effort auto` returns to the base level. The runtime reads
+the request before its next call and deletes the file. Without a request, the harness raises the effort itself after
+repeated failing commands (two failed turns in a row or the same command failing twice moves up one offered level,
+more moves further, never above `high`) and a clean turn brings it back. The status line the harness adds after each
+turn carries the effort that call used: `effort auto (low)`, `effort auto (medium, after failures)` or
+`effort auto (high, requested)`. A fixed level has no `effort` part in the status line and `freehand effort` exits 1
+in such a session. `freehand effort` with no level prints the mode (and any pending request).
 
 ### Progress updates
 
