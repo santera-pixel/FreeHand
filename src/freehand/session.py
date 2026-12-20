@@ -260,20 +260,32 @@ def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]
     return list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
 
 
+def offered_base(offered: list[str]) -> str | None:
+    """The level agent-aware calls start at: the lowest level the model takes (`none` is thinking off, not a level)."""
+    return next((e for e in offered if e in modelmetadata.LEVELS and e != "none"), None)
+
+
+def auto_options(offered: list[str]) -> dict[str, Any]:
+    """The session settings that make `auto` work for a model: its starting level and the levels it takes, in order
+    (the runtime steps up from them after failing commands)."""
+    base = offered_base(offered)
+    return {"effort_auto_base": base, "effort_auto_levels": list(offered)} if base else {}
+
+
 def effort_offered(config: dict[str, Any], model: str | None = None) -> list[str]:
-    """What the effort picker offers: the levels the model takes, plus the agent-aware `auto` when it takes `low`
-    (the level auto starts at)."""
+    """What the effort picker offers: the levels the model takes, plus the agent-aware `auto` when it can reason at
+    all (it starts at the lowest level offered)."""
     offered = model_efforts(config, model)
-    return [*offered, AUTO_EFFORT] if "low" in offered and AUTO_EFFORT not in offered else offered
+    return [*offered, AUTO_EFFORT] if offered_base(offered) and AUTO_EFFORT not in offered else offered
 
 
 def fit_effort(effort: Any, efforts: list[str]) -> Any:
     """The offered level nearest to *effort*, a higher one on a tie; thinking is never turned off in its place.
     The agent-aware level `auto` stays when the model offers `low`, the level it starts at."""
     if effort == AUTO_EFFORT:
-        if not efforts or "low" in efforts:
+        if not efforts or offered_base(efforts):
             return effort
-        effort = None                      # this model does not take low (auto's starting level): the default's nearest
+        effort = None                      # a model with no reasoning level at all: the default's nearest
     if not efforts or effort in efforts:
         return effort
     levels = modelmetadata.LEVELS
@@ -300,9 +312,12 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
         if not routed and not changed.get("context_window"):
             changed["context_window"] = context_window(model)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
-    fitted = fit_effort(effort, model_efforts({**config, **changed}, model))
+    offered = model_efforts({**config, **changed}, model)
+    fitted = fit_effort(effort, offered)
     if fitted != effort:
         changed["reasoning_effort"] = fitted
+    if fitted == AUTO_EFFORT:
+        changed.update(auto_options(offered))
     return changed
 
 
@@ -578,7 +593,10 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config.update(model_changes(config, model))
     config.update(overrides or {})
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
-    config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
+    offered = model_efforts(config)
+    config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), offered)
+    if config["reasoning_effort"] == AUTO_EFFORT:
+        config.update(auto_options(offered))
     # Last, once the address is settled: the provider's own key only goes to the provider's own address.
     config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
     return config

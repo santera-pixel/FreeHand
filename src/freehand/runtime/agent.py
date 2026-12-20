@@ -188,7 +188,7 @@ def base_model(model: Any) -> str:
             return low[i:]
     return max((k for k in PRICING if low.endswith("-" + k)), key=len, default=slug)
 
-AUTO_EFFORT = "auto"                    # the agent-aware level: starts at low, raised from bash
+AUTO_EFFORT = "auto"                    # the agent-aware level: starts at the base (low), raised from bash
 EFFORT_LEVELS = ("none", "low", "medium", "high", "xhigh", "max")
 EFFORT_REQUEST = "effort.request"       # written by `freehand effort LEVEL`, read before the next call
 
@@ -207,6 +207,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_output_tokens": None,
     "parallel_tool_calls": True,
     "keep_reasoning_items": True,
+    "effort_auto_base": None,
+    "effort_auto_levels": None,
     "compaction": dict(_compaction.DEFAULTS),
     "workdir": "/app",
     "bash_timeout_s": 120,
@@ -241,6 +243,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
                             "every turn of the session to the same prompt cache",
         "reasoning_effort": "low | medium | high | ... | auto: reasoning effort of every model call; auto is agent-aware "
                             "— every call starts at low and the agent raises it with `freehand effort LEVEL`",
+        "effort_auto_base": "auto only: the level every call starts at (set when auto is picked; default low)",
+        "effort_auto_levels": "auto only: the levels the model takes, in order, so failing commands can raise it",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",
         "progress_updates": "progress instructions and bounded silence reminders; interactive sessions default to true",
@@ -381,12 +385,18 @@ def effort_command() -> str:
         return "freehand effort"
 
 
-def effort_note() -> str:
+def effort_base(cfg: dict[str, Any]) -> str:
+    """The level agent-aware calls start at: `effort_auto_base` when the session has one, else `low`."""
+    base = str(cfg.get("effort_auto_base") or "low")
+    return base if base in EFFORT_LEVELS and base != "none" else "low"
+
+
+def effort_note(base: str = "low") -> str:
     cmd = effort_command()
-    return (chr(10) * 2 + "Reasoning effort is agent-aware: every call starts at `low`. When the work needs more "
-            "thinking, raise it for the next call with `" + cmd + " high` (or `medium`, `max`); the level holds "
-            "for the rest of this user request, and `" + cmd + " auto` returns to `low`. The status line shows the "
-            "effort used.")
+    return ("Reasoning effort is agent-aware: every call starts at `" + base + "`. When the work needs more "
+            "thinking, raise it for the next call with `" + cmd + " LEVEL` (e.g. `" + cmd + " high`); the level "
+            "holds for the rest of this user request, and `" + cmd + " auto` returns to `" + base + "`. The "
+            "status line shows the effort used.")
 
 
 def image_part(data: bytes) -> dict[str, Any] | None:
@@ -976,8 +986,6 @@ class Agent:
                        .replace("{see_command}", see_command()))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
-        if self.cfg.get("reasoning_effort") == AUTO_EFFORT:
-            self.prompt += effort_note()
 
     def switch_api(self, model: str, provider: str, **settings: Any) -> None:
         """Interactive, between turns: move the session to another API (a /model pick of a model that another API
@@ -1694,6 +1702,7 @@ class Agent:
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
+        self.meta["bash_fail_streak"] = 0 if rc == 0 and not killed else int(self.meta.get("bash_fail_streak") or 0) + 1
         shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
@@ -1790,8 +1799,8 @@ class Agent:
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
     def resolve_effort(self) -> str | None:
         """The effort for the next model call when `reasoning_effort` is `auto`: the level asked for with
-        `freehand effort LEVEL` (sticky for the rest of this user request), else `low`. None when the session has a
-        fixed level; providers then send the configured one."""
+        `freehand effort LEVEL` (sticky for the rest of this user request), else the starting level, raised a rung
+        after repeated failing bash commands. None when the session has a fixed level; providers then send it."""
         if str(self.cfg.get("reasoning_effort") or "") != AUTO_EFFORT:
             self.request_effort = None
             return None
@@ -1806,8 +1815,38 @@ class Agent:
             self.auto_effort = None
         elif asked in EFFORT_LEVELS:
             self.auto_effort = asked
-        self.request_effort = self.auto_effort or "low"
-        return self.request_effort
+        base = effort_base(self.cfg)
+        level = self.auto_effort or base
+        if self.auto_effort is None:
+            level = self._safety_effort(base, level)
+        self.request_effort = level
+        return level
+
+    def _safety_effort(self, base: str, level: str) -> str:
+        """A run of failing bash commands raises the effort on its own: two in a row take the next level the model
+        offers, four the one after, and never above `high` (an explicit `freehand effort max` still does)."""
+        streak = int(self.meta.get("bash_fail_streak") or 0)
+        rungs = streak // 2
+        if rungs < 1:
+            return level
+        ordered = [e for e in EFFORT_LEVELS if e in (self.cfg.get("effort_auto_levels") or [])]
+        upper = max(EFFORT_LEVELS.index(base), EFFORT_LEVELS.index("high"))
+        up = [e for e in ordered if EFFORT_LEVELS.index(base) < EFFORT_LEVELS.index(e) <= upper]
+        return up[min(rungs - 1, len(up) - 1)] if up else level
+
+    def note_effort_mode(self) -> None:
+        """Tell the model about its effort mode in a tail message. Never by editing the system prompt: switching
+        between auto and a fixed level mid-session keeps the cached prefix intact."""
+        mode = str(self.cfg.get("reasoning_effort") or "")
+        noted = self.meta.get("effort_mode_noted")
+        if noted == mode:
+            return
+        self.meta["effort_mode_noted"] = mode
+        if mode == AUTO_EFFORT:
+            self.notes.append(effort_note(effort_base(self.cfg)))
+        elif noted == AUTO_EFFORT:
+            self.notes.append("[harness] reasoning effort is now fixed at " + mode + "; `" + effort_command()
+                              + "` requests no longer apply.")
 
     def status_line(self) -> str:
         m = self.meta
@@ -1949,6 +1988,7 @@ class Agent:
             pending = self.take_pending()
             if pending:
                 self.auto_effort = None      # a new user message starts again at the agent-aware base level
+                self.meta["bash_fail_streak"] = 0
             for text, images in pending:
                 message = self.provider.user([{"type": "input_text", "text": text}, *images])
                 self.items.append(message)
@@ -1956,6 +1996,9 @@ class Agent:
                     rollback[0].append(message)
                 self.journal("user", text=text, queued=True, images=len(images))
                 self.observe("delivered", text=text, images=images)
+            self.resolve_effort()
+            self.note_effort_mode()
+            self.flush_notes()
             m["turn"] += 1
             if rollback is None:
                 # The last accepted file can predate queued input or an unverified edit. Compaction replaces the list.
@@ -1970,7 +2013,6 @@ class Agent:
                     self.append_note(note)
                     self.journal("progress_reminder", count=progress.sent)
                     self.save_transcript()
-            self.resolve_effort()
             self.observe("model_call", turn=m["turn"])
             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
             try:

@@ -111,7 +111,7 @@ def test_the_browser_is_offered_and_may_set_only_the_efforts_of_the_model(client
     assert status == 409 and "low, high, max or auto" in str(error)
     assert client.request(f"/api/sessions/{sid}/config", {"key": "reasoning_effort", "value": "max"})[0] == 200
     changed = client.request(f"/api/sessions/{sid}/config", {"key": "model", "value": "kimi-k2.6"})[1]["state"]
-    assert changed["efforts"] == ["none", "high"] and changed["reasoning_effort"] == "high"
+    assert changed["efforts"] == ["none", "high", "auto"] and changed["reasoning_effort"] == "high"
     monkeypatch.setattr(ui, "list_models", lambda cfg: ["kimi-k3.1-pro", "kimi-k2.7-code"])
     assert client.request(f"/api/sessions/{sid}/models")[1]["efforts"] == {
         "kimi-k3.1-pro": ["low", "high", "max", "auto"], "kimi-k2.7-code": []}

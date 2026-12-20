@@ -2524,7 +2524,9 @@ class Interactive:
                 arg = offered[pick] if pick is not None else ""
             if arg in offered:
                 self.set_config("reasoning_effort", arg)
-                self.agent.load_prompt()          # the auto note is part of the prompt
+                if arg == session.AUTO_EFFORT:    # the starting level and levels for auto come from the model
+                    for k, v in session.auto_options(session.model_efforts(self.agent.cfg)).items():
+                        self.set_session_config(k, v)
             elif arg:
                 self.say(f"{model} takes the effort {efforts_text(offered)}", "err")
             self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")

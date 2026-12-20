@@ -1307,6 +1307,8 @@ class Controller:
                 return
         self.suggestions.cancel()
         changes: dict[str, Any] = {key: value}
+        if key == "reasoning_effort" and value == session.AUTO_EFFORT:
+            changes.update(session.auto_options(session.model_efforts(self.agent.cfg, model)))
         if key == "model":
             gw = self.agent.cfg.get("gateway")
             route = session.gateway_route(value, gw) if gw else None
@@ -1321,7 +1323,7 @@ class Controller:
         cfg.update(changes)
         session._atomic_write_json(self.dir / "config.json", cfg)
         self.agent.cfg.update(changes)
-        if key in ("progress_updates", "reasoning_effort"):
+        if key == "progress_updates":
             self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
         if key in ("model", "reasoning_effort"):
