@@ -882,7 +882,7 @@ def auto_title(d: Path) -> str | None:
         h = Path(td) / "title"
         h.mkdir()
         cfg.update({"workdir": td, "reasoning_effort": "low", "max_turns": 1, "status_line": False,
-                    "progress_updates": False})
+                    "progress_updates": False, "effort_prompt": False})
         (h / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
         (h / "prompt.md").write_text(TITLE_PROMPT, encoding="utf-8", newline="\n")
         agent = Agent(h)

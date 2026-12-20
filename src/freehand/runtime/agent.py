@@ -397,10 +397,36 @@ def effort_base(cfg: dict[str, Any]) -> str:
 
 def effort_note(base: str = "low") -> str:
     cmd = effort_command()
-    return ("Reasoning effort is agent-aware: every call starts at `" + base + "`. When the work needs more "
-            "thinking, raise it for the next call with `" + cmd + " LEVEL` (e.g. `" + cmd + " high`); the level "
-            "holds for the rest of this user request, and `" + cmd + " auto` returns to `" + base + "`. The "
-            "status line shows the effort used.")
+    return ("Reasoning effort is agent-aware: every call starts at `" + base + "` and the status line shows "
+            "`effort auto (<level>)`. When the work needs more thinking - designing, root-cause analysis, a failure "
+            "that resisted a sensible fix - raise it for the rest of this user request with `" + cmd + " LEVEL` "
+            "(e.g. `" + cmd + " high`); stay at `" + base + "` for routine edits, searches, docs and simple "
+            "commands. `" + cmd + " auto` returns to `" + base + "`.")
+
+
+def effort_reminder(base: str = "low") -> str:
+    """The short tail note sent with each user request in auto mode, so the lever is in front of the model all the
+    time and is not lost to compaction."""
+    cmd = effort_command()
+    return ("[harness] effort auto (" + base + "): raise with `" + cmd + " LEVEL` (e.g. `" + cmd + " high`) for "
+            "design, root-cause analysis or a failure that resisted a fix; `" + cmd + " auto` returns to " + base
+            + ". The status line shows the effort used.")
+
+
+def effort_prompt() -> str:
+    """The static reasoning-effort section of the system prompt. The same text in auto and fixed mode, so switching
+    modes mid-session never changes the prompt and the cached prefix stays intact; a system prompt is never folded,
+    so it survives compaction."""
+    cmd = effort_command()
+    return (chr(10) * 2 + "## Reasoning effort" + chr(10) +
+            "A status line that says `effort auto (<level>)` means your reasoning effort is agent-aware: every call "
+            "starts at the session's base level and you decide when the work deserves more. Raise it for the rest "
+            "of the current user request with `" + cmd + " LEVEL` (e.g. `" + cmd + " high`). Raise to a high level "
+            "for design decisions and planning, root-cause analysis of a confusing failure, or when a fix that "
+            "should have worked did not; stay at the base level for routine edits, searches, documentation and "
+            "simple commands. `" + cmd + " auto` returns to the base level. The harness also raises the level by "
+            "itself when commands keep failing. No `effort` fragment in the status line means the level is fixed "
+            "for the session and those requests do not apply.")
 
 
 def image_part(data: bytes) -> dict[str, Any] | None:
@@ -774,6 +800,7 @@ class Agent:
         self.edited_pending: bool = False   # an edited transcript has not yet been accepted by the API
         self.request_effort: str | None = None  # the level of the next call in auto mode (shown in the status line)
         self.auto_effort: str | None = None     # the level the agent raised to for this user request (None = base)
+        self.effort_source: str | None = None   # why the next call has its level: base, requested or safety
         self.context_est: int | None = None # the estimated context after an edit, until a request reports usage
         self.notes: list[str] = []          # harness notes queued for the next turn
         self.state_loaded = False           # start() has read the session's transcript and metadata
@@ -991,6 +1018,8 @@ class Agent:
         self.prompt = (text.replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part)
                        .replace("{see_command}", see_command()))
+        if self.cfg.get("effort_prompt") is not False:
+            self.prompt += effort_prompt()                  # static: the same in auto and fixed mode
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
 
@@ -1509,7 +1538,8 @@ class Agent:
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
-                     latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
+                     latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"),
+                     effort=self.effort_label())
 
     def _budget_stop(self) -> str | None:
         limit = self.cfg.get("max_cost_usd")
@@ -1750,7 +1780,7 @@ class Agent:
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1),
                      chars=len(text), output=str(outfile))
         failed = rc != 0 or killed
-        self.meta["bash_fail_streak"] = int(self.meta.get("bash_fail_streak") or 0) + 1 if failed else 0
+        self._note_bash_result(cmd, failed)
         shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
         tail = f"[killed after {spec['timeout']}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
@@ -1967,6 +1997,7 @@ class Agent:
         after repeated failing bash commands. None when the session has a fixed level; providers then send it."""
         if str(self.cfg.get("reasoning_effort") or "") != AUTO_EFFORT:
             self.request_effort = None
+            self.effort_source = None
             return None
         asked = ""
         path = self.h / EFFORT_REQUEST
@@ -1980,23 +2011,82 @@ class Agent:
         elif asked in EFFORT_LEVELS:
             self.auto_effort = asked
         base = effort_base(self.cfg)
-        level = self.auto_effort or base
-        if self.auto_effort is None:
-            level = self._safety_effort(base, level)
+        if self.auto_effort is not None:
+            level, source = self.auto_effort, "request"
+        else:
+            level = self._safety_effort(base, base)
+            source = "base" if level == base else "safety"
         self.request_effort = level
+        self.effort_source = source
         return level
 
-    def _safety_effort(self, base: str, level: str) -> str:
-        """A run of failing bash commands raises the effort on its own: two in a row take the next level the model
-        offers, four the one after, and never above `high` (an explicit `freehand effort max` still does)."""
+    def _note_bash_result(self, cmd: str, failed: bool) -> None:
+        """Signals for the agent-aware safety rung, from one finished bash command. A turn is one model call and its
+        tool batch: any failing command in the batch makes it a failed turn (`_commit_bash_turn` counts it)."""
+        self._turn_bash_ran = True
+        if failed:
+            self._turn_bash_failed = True
+        counts = self.meta.get("bash_failed_cmds")
+        if not isinstance(counts, dict):
+            counts = {}
+        key = " ".join(str(cmd).split())[:200]
+        if key:
+            if failed:
+                if key in counts or len(counts) < 40:
+                    counts[key] = int(counts.get(key) or 0) + 1
+            else:
+                counts.pop(key, None)
+        self.meta["bash_failed_cmds"] = counts
+
+    def _commit_bash_turn(self) -> None:
+        """Count the turn that just ran its commands: a failed batch raises the streak, a clean batch resets it."""
+        if not getattr(self, "_turn_bash_ran", False):
+            return
+        failed = bool(getattr(self, "_turn_bash_failed", False))
+        self._turn_bash_ran = False
+        self._turn_bash_failed = False
         streak = int(self.meta.get("bash_fail_streak") or 0)
-        rungs = streak // 2
+        self.meta["bash_fail_streak"] = streak + 1 if failed else 0
+
+    def reset_effort_signals(self) -> None:
+        """A new user message starts the safety signals over."""
+        self.meta["bash_fail_streak"] = 0
+        self.meta["bash_failed_cmds"] = {}
+        self._turn_bash_ran = False
+        self._turn_bash_failed = False
+
+    def _safety_effort(self, base: str, level: str) -> str:
+        """Real difficulty raises the effort on its own: two failed turns in a row, or the same command failing
+        twice, take the next level the model offers; four failed turns in a row, or the same command failing three
+        times, the one after. Never above `high` (an explicit `freehand effort max` still does). One-off slips do
+        not count: a clean turn resets the streak and a command that succeeds clears its count."""
+        streak = int(self.meta.get("bash_fail_streak") or 0)
+        counts = self.meta.get("bash_failed_cmds")
+        repeats = max((int(v) for v in counts.values()), default=0) if isinstance(counts, dict) and counts else 0
+        rungs = max(streak // 2, repeats - 1)
         if rungs < 1:
             return level
         ordered = [e for e in EFFORT_LEVELS if e in (self.cfg.get("effort_auto_levels") or [])]
         upper = max(EFFORT_LEVELS.index(base), EFFORT_LEVELS.index("high"))
         up = [e for e in ordered if EFFORT_LEVELS.index(base) < EFFORT_LEVELS.index(e) <= upper]
         return up[min(rungs - 1, len(up) - 1)] if up else level
+
+    def effort_status(self) -> str:
+        """The status-line fragment while effort is agent-aware: the mode and the level, with how the level was
+        chosen when it was not the base. Empty for a fixed level."""
+        if str(self.cfg.get("reasoning_effort") or "") != AUTO_EFFORT:
+            return ""
+        level = self.request_effort or effort_base(self.cfg)
+        why = {"request": ", requested", "safety": ", after failures"}.get(getattr(self, "effort_source", None), "")
+        return f" | effort auto ({level}{why})"
+
+    def effort_label(self) -> str | None:
+        """The reasoning effort this call is sent with, for the journal: the resolved level in auto mode, else the
+        fixed level (None when the model gets no effort setting)."""
+        mode = str(self.cfg.get("reasoning_effort") or "")
+        if mode == AUTO_EFFORT:
+            return self.request_effort or effort_base(self.cfg)
+        return mode or None
 
     def note_effort_mode(self) -> None:
         """Tell the model about its effort mode in a tail message. Never by editing the system prompt: switching
@@ -2019,8 +2109,7 @@ class Agent:
         used = m["last_context_tokens"]
         if self.cfg.get("provider") == _providers.COPILOT and self.context_est is not None:
             used = self.context_est
-        effort = f" | effort {self.request_effort}" if self.request_effort and str(
-            self.cfg.get("reasoning_effort") or "") == AUTO_EFFORT else ""
+        effort = self.effort_status()
         return (f"[harness] turn {m['turn']} | context {used:,}{window} tokens | total in {m['input_tokens']:,} "
                 f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost}{effort} | "
                 f"{(now() - m['t0']) / 60:.1f} min elapsed")
@@ -2152,7 +2241,10 @@ class Agent:
             pending = self.take_pending()
             if pending:
                 self.auto_effort = None      # a new user message starts again at the agent-aware base level
-                self.meta["bash_fail_streak"] = 0
+                self.reset_effort_signals()
+                if (str(self.cfg.get("reasoning_effort") or "") == AUTO_EFFORT
+                        and self.meta.get("effort_mode_noted") == AUTO_EFFORT):
+                    self.notes.append(effort_reminder(effort_base(self.cfg)))
             for text, images in pending:
                 message = self.provider.user([{"type": "input_text", "text": text}, *images])
                 self.items.append(message)
@@ -2331,6 +2423,7 @@ class Agent:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
+            self._commit_bash_turn()                           # the safety rung counts finished turns, not commands
             if self.cfg.get("status_line", True):
                 self.append_note(self.status_line())
             self.save_transcript()

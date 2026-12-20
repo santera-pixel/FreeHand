@@ -131,3 +131,73 @@ def test_provider_sends_the_resolved_level_never_auto():
     dummy.request_effort = None
     assert providers._effort(dummy) == "low"                # auto without a resolution never reaches a provider
     assert providers._effort(SimpleNamespace(cfg={"reasoning_effort": "max"}, request_effort=None)) == "max"
+
+
+def test_status_line_shows_auto_and_why_the_level_was_chosen(tmp_path):
+    a = _agent(tmp_path, effort_auto_base="low", effort_auto_levels=["low", "medium", "high"])
+    assert a.effort_status() == " | effort auto (low)"
+    a.resolve_effort()
+    assert a.effort_status() == " | effort auto (low)"
+    (tmp_path / "effort.request").write_text("high", encoding="utf-8")
+    a.resolve_effort()
+    assert a.effort_status() == " | effort auto (high, requested)"
+    a.auto_effort = None
+    a.meta["bash_fail_streak"] = 2
+    assert a.resolve_effort() == "medium"
+    assert a.effort_status() == " | effort auto (medium, after failures)"
+    assert _agent(tmp_path / "fixed", effort="max").effort_status() == ""
+
+
+def test_effort_label_names_the_level_sent_in_the_journal(tmp_path):
+    a = _agent(tmp_path, effort_auto_base="low")
+    assert a.effort_label() == "low"
+    a.request_effort = "high"
+    assert a.effort_label() == "high"
+    assert _agent(tmp_path / "fixed", effort="max").effort_label() == "max"
+    assert _agent(tmp_path / "none", effort="").effort_label() is None
+
+
+def test_only_failed_turns_count_and_a_clean_turn_resets_the_streak(tmp_path):
+    levels = ["low", "medium", "high"]
+    a = _agent(tmp_path, effort_auto_base="low", effort_auto_levels=levels)
+    a._note_bash_result("pytest -q", True)                  # one slipped command in a turn
+    a._commit_bash_turn()
+    assert a.meta["bash_fail_streak"] == 1
+    assert a.resolve_effort() == "low"                      # a single failed turn does not raise
+    a._note_bash_result("ls", False)
+    a._note_bash_result("pytest -q", True)                  # one command failed, one succeeded: the turn failed
+    a._commit_bash_turn()
+    assert a.meta["bash_fail_streak"] == 2
+    assert a.resolve_effort() == "medium"
+    a._note_bash_result("pytest -q", False)                 # the command worked: streak and its count reset
+    a._commit_bash_turn()
+    assert a.meta["bash_fail_streak"] == 0 and a.meta["bash_failed_cmds"] == {}
+    assert a.resolve_effort() == "low"
+
+
+def test_the_same_command_failing_again_raises_even_across_clean_turns(tmp_path):
+    levels = ["low", "medium", "high"]
+    a = _agent(tmp_path, effort_auto_base="low", effort_auto_levels=levels)
+    for _ in range(2):
+        a._note_bash_result("python  build.py", True)
+        a._commit_bash_turn()
+        a._note_bash_result("git status", False)            # a clean turn after it: streak resets, the count stays
+        a._commit_bash_turn()
+    assert a.meta["bash_fail_streak"] == 0
+    assert a.meta["bash_failed_cmds"] == {"python build.py": 2}
+    assert a.resolve_effort() == "medium"
+    a._note_bash_result("python build.py", True)
+    a._commit_bash_turn()
+    assert a.resolve_effort() == "high"
+    a.reset_effort_signals()                                # a new user message starts over
+    assert a.resolve_effort() == "low"
+
+
+def test_the_effort_prompt_is_static_and_the_reminder_is_short():
+    prompt = runtime_agent.effort_prompt()
+    assert prompt.startswith(chr(10) * 2 + "## Reasoning effort")
+    assert "effort auto (<level>)" in prompt and runtime_agent.effort_command() in prompt
+    assert "fixed" in prompt and "high" in prompt
+    reminder = runtime_agent.effort_reminder("low")
+    assert reminder.startswith("[harness] effort auto (low)") and runtime_agent.effort_command() in reminder
+    assert "returns to low" in reminder

@@ -160,11 +160,13 @@ def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
 
 def expected_prompt(h: Path, image_part: str = "an input_image part") -> str:
     from freehand.runtime.osutil import own_command
+    from freehand.runtime import agent as runtime_agent
 
     text = PROMPT.read_text(encoding="utf-8").replace("\r\n", "\n")
     return (text.replace("{transcript_path}", str(h / "transcript.json"))
             .replace("{image_part}", image_part)
-            .replace("{see_command}", own_command() + " see PATH"))
+            .replace("{see_command}", own_command() + " see PATH")
+            + runtime_agent.effort_prompt())
 
 
 def transcript(h: Path):
