@@ -458,3 +458,19 @@ def test_windows_personal_status_uses_git_bash_and_no_console(monkeypatch, tmp_p
     assert hooks.run_status_line_command(spec, {}, tmp_path) == "当前目录"
     monkeypatch.setattr(osutil, "find_bash", lambda: None)
     assert hooks.run_status_line_command(spec, {}, tmp_path) is None
+
+def test_windows_subprocesses_get_no_console_by_default(monkeypatch):
+    import asyncio.windows_utils  # noqa: F401  (it subclasses subprocess.Popen at import time)
+    import freehand
+    if os.name != "nt":
+        pytest.skip("Windows only")
+    assert isinstance(subprocess.Popen, type)
+    seen = []
+
+    def fake_init(self, *args, **kwargs):
+        seen.append(kwargs.get("creationflags", 0))
+
+    monkeypatch.setattr(freehand._popen, "__init__", fake_init)
+    subprocess.Popen(["git", "--version"])
+    subprocess.Popen(["git", "--version"], creationflags=0x00000010)
+    assert seen == [0x08000000, 0x00000010]
