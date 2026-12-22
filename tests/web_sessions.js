@@ -50,7 +50,7 @@ function browser(render = false) {
     document: { querySelector() { return null; },
       createDocumentFragment: () => ({ children: [], querySelectorAll: () => [] }) },   // no menu is open over the page
     dialog: { open: false }, notice() {}, guard: (fn) => (...args) => fn(...args),
-    addEventListener() {}, backlog: { at: -1 },
+    addEventListener() {}, dispatchEvent() {}, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } }, backlog: { at: -1 },
     // the page's motion, which this stand-in for it does without
     clipTitle: (text) => String(text || "").split("\n")[0], freshly() {}, settle: (change) => change(),
   });

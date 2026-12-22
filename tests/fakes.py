@@ -5,6 +5,7 @@ import base64
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -267,3 +268,26 @@ def signed_in_store(home: Path, *, access="access-0", expires_in=3600.0, client_
               "scopes": ["chatgpt.tokens.use.direct"] if plan else []}
     (home / "auth.json").write_text(json.dumps({"active": "user-1", "accounts": {"user-1": record}}))
     return home / "auth.json"
+
+def py_cmd(code: str) -> str:
+    """Run a Python snippet inside the platform shell (bash on POSIX, Git Bash on Windows)."""
+    encoded = base64.b64encode(code.encode("utf-8")).decode("ascii")
+    runner = f"import base64; exec(compile(base64.b64decode({encoded!r}).decode('utf-8'), '<test>', 'exec'))"
+    return f"{shlex.quote(sys.executable)} -c {shlex.quote(runner)}"
+
+
+def pid_alive(pid: int) -> bool:
+    """Whether process *pid* is still alive (cross-platform)."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = wintypes.DWORD()
+            return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    return subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0

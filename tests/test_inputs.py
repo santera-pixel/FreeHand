@@ -360,7 +360,7 @@ def test_see_attaches_an_image_once_and_then_reports_it_already_there(tmp_path):
     items = _see_items(transcript)
     assert viewed_images([], items) == [{"kb": 0, "w": 1400, "h": 954}]
     from freehand.runtime.providers import Chat
-    normalized = Chat().normalize_images(items)
+    normalized = Chat().normalize_parts(items)
     assert [part["type"] for part in normalized[0]["content"]] == ["text", "image_url"]
     before = transcript.read_text(encoding="utf-8")
     text, ok = inputs.attach_seen_images(transcript, ["shot.png"], cwd=tmp_path)

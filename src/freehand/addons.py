@@ -67,6 +67,11 @@ class Addon:
                 "call": " ".join(str(m.get("call") or "").split())}
 
 
+
+def _no_window() -> dict[str, Any]:
+    """No console window for a helper process on Windows (the platform's CREATE_NO_WINDOW)."""
+    return {"creationflags": 0x08000000} if osutil.WINDOWS else {}
+
 def _pythonw() -> str:
     exe = Path(sys.executable)
     quiet = exe.with_name("pythonw.exe" if os.name == "nt" else "pythonw")
@@ -554,7 +559,7 @@ def install(source: str) -> Addon:
         shutil.rmtree(tmp, ignore_errors=True)
         try:
             proc = subprocess.run(["git", "clone", "--depth", "1", source, str(tmp)], capture_output=True,
-                                  text=True, **osutil.hidden_run_kwargs())
+                                  text=True, **_no_window())
             if proc.returncode != 0:
                 raise AddonError((proc.stderr or proc.stdout or "git clone failed").strip()[-400:])
             manifest = _read_manifest(tmp / MANIFEST)
@@ -599,7 +604,7 @@ def update(ident: str | None = None) -> list[tuple[str, str]]:
             results.append((a.id, "not a git checkout; reinstall it from its repository to update"))
             continue
         proc = subprocess.run(["git", "-C", str(a.root), "pull", "--ff-only"], capture_output=True, text=True,
-                              **osutil.hidden_run_kwargs())
+                              **_no_window())
         said = (proc.stdout or proc.stderr or "").strip().splitlines()
         results.append((a.id, said[-1] if said else ("updated" if proc.returncode == 0 else "git pull failed")))
     reload()
@@ -630,8 +635,8 @@ def start_service(ident: str, wait_s: float = 4.0) -> str:
         return f"{ident} is already listening on 127.0.0.1:{port}"
     argv = [expand(str(x), addon.root) for x in spec["start"]]
     try:
-        subprocess.Popen(argv, cwd=str(addon.root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, **osutil.detached_popen_kwargs())
+        osutil.popen_detached(argv, cwd=str(addon.root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
     except OSError as exc:
         raise AddonError(f"could not start {ident}: {exc}") from None
     if port:

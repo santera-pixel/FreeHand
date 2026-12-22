@@ -584,7 +584,6 @@ class Controller:
             elif event in ("response.output_item.done", "response.completed", "response.reasoning_summary_part.done"):
                 self.emit({"type": "block_end"})
         elif kind == "tool_start":
-            self._turn_tools += 1
             event = {"type": "tool_start", "name": data["name"], "args": data["args"]}
             for key in ("call_id", "index"):
                 if data.get(key) is not None:

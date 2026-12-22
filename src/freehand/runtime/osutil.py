@@ -400,6 +400,20 @@ def abort_socket(sock: Any) -> None:
             pass
 
 
+
+def path_including(env: dict[str, str], *dirs: Path) -> dict[str, str]:
+    """A copy of *env* with *dirs* first on PATH: entries already there are kept once, in order, so a bare command
+    name reaches the installation that launched us even when the login shell's PATH lacks it."""
+    out = dict(env)
+    key = next((k for k in out if k.upper() == "PATH"), "PATH")
+    inherited = [p for p in out.get(key, "").split(os.pathsep) if p]
+    first = []
+    for d in dirs:
+        if d.is_dir() and not any(os.path.normcase(str(d)) == os.path.normcase(p) for p in [*first, *inherited]):
+            first.append(str(d))
+    out[key] = os.pathsep.join(first + inherited)
+    return out
+
 def own_command() -> str:
     """How a command the model runs reaches this Freehand: `freehand` when that name on PATH is this installation,
     else this interpreter (a source checkout, or a PATH without the installation's directory). The desktop app's
