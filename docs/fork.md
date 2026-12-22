@@ -1,21 +1,22 @@
 # This fork
 
 This repository is a fork of [microsoft/FreeHand](https://github.com/microsoft/FreeHand). Upstream is kept as a
-remote (`upstream`); `main` here is upstream v0.1.5 plus the work below.
+remote (`upstream`); `main` here is upstream main (v0.1.6) plus the work below.
 
 ![How the add-on host wires an add-on into FreeHand](fork-addons.svg)
 
 ## Why it exists
 
-Four things upstream does not provide on this machine:
+What this fork adds to upstream:
 
 1. **The add-on host.** Upstream knows skills, MCP servers and hooks. Everything else a person installs (a CLI with a
    hook, a local service with a panel, a settings switch, a drawer tab) had to be hard-coded into `session.py`,
    `server.py`, `index.html`, `panels.js`, `workbench.js`, and copied into every packaged runtime. The fork adds
    `src/freehand/addons.py` and a few slots in the core so a module in `~/.freehand/addons/<id>/` with an
    `addon.json` manifest is wired in when FreeHand starts. See [Add-ons](usage.md#add-ons).
-2. **Native Windows support.** The upstream branch here is `windows-native`: `winpty.py`, `runtime/osutil.py`
-   (process jobs, `taskkill` trees, hidden console helpers), Windows install/desktop plumbing, and their tests.
+2. **Windows fixes on top of upstream's own.** Upstream #930 added native Windows support (`runtime/osutil.py`,
+   `winpty.py`, `runtime/pylaunch.py`, `install.ps1`); the fork's older, incompatible Windows layer was dropped in
+   that rebase and only what upstream lacks stays here (for example `osutil.path_including` and `osutil.own_command`).
 3. **`freehand see`.** A session can attach an image to the next turn from bash (`freehand see path.png`).
 4. **Agent-aware reasoning effort.** A session whose reasoning effort is `auto` starts at the lowest level the model
    takes. The agent raises its own effort with `freehand effort LEVEL` for design, root-cause analysis or a fix
@@ -45,6 +46,11 @@ irm https://raw.githubusercontent.com/santera-pixel/FreeHand/main/install.ps1 | 
 freehand update        # uv/pipx/pip re-pulls git+https://github.com/santera-pixel/FreeHand
 freehand addons update # git pull every installed add-on
 ```
+
+Settings > About has an **Update Freehand** button: it runs the same update on the server and shows what the
+command printed. On Windows the running installation cannot replace its own files, so the page starts a detached
+PowerShell helper that waits for Freehand to close, runs the update and writes what it did to
+`%TEMP%\freehand-update.log`; start Freehand again to use the new version.
 
 FreeHand records the git URL it was installed from, so `freehand update` follows this fork. Merging new upstream
 releases is an ordinary `git fetch upstream && git merge upstream/main` in a clone of this repo.

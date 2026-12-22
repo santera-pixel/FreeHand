@@ -34,8 +34,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import (__version__, addons, attachments, connections, export, mcp, modelicons, session, ui,
-                      usercommands, workbench)
+from freehand import (__version__, addons, attachments, connections, export, mcp, modelicons, selfupdate,
+                      session, ui, usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, osutil, providers
@@ -254,6 +254,8 @@ class Hub:
         self.workbench = workbench.Workbench(self)
         self.html_previews = HTMLPreviews()
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
+        self.stop_server: Any = None                 # how the interface closes this server to let Windows update it
+        self.updater = selfupdate.Updater()          # the update asked for in Settings > About
 
     def issue_ticket(self, scope: str, held: str = "") -> str:
         """A value for one GET scope, so an image/PDF/EventSource URL does not have to carry the session token.
@@ -576,7 +578,8 @@ class Hub:
                         for n, spec in mcp.servers(s).items()],
                 "skills": session.skills(cwd or auth.home(), project=cwd is not None and session.trust(cwd) is True),
                 "instructions": str(user) if user else None, "home": str(auth.home()), "version": __version__,
-                "paths": {"config": str(session.settings_path()), "sessions": str(session.sessions_dir())}}
+                "paths": {"config": str(session.settings_path()), "sessions": str(session.sessions_dir())},
+                "update": self.updater.snapshot()}
 
     def save_key(self, service: str, key: str, make_default: bool = False) -> None:
         """An API key typed into the page: kept in auth.json like `freehand login <service>` keeps it. The only
@@ -986,6 +989,8 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "commands"]:
             sid = str(query.get("session") or "")
             self.json({"commands": hub.commands(hub.location(query), hub.controller(sid) if sid else None)})
+        elif parts == ["api", "update"]:
+            self.json(hub.updater.snapshot())
         elif parts == ["api", "settings"]:
             self.json(hub.settings(hub.location(query)))
         elif parts == ["api", "search"]:
@@ -1216,6 +1221,16 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(exc, workbench.WorkbenchError):
                     raise
                 raise workbench.WorkbenchError(str(exc)) from None
+        if parts == ["api", "update"]:               # Settings > About: upgrade this installation, in the background
+            if hub.busy() or hub.workbench.terminals_running():
+                raise ApiError(409, "Something is running here.")
+            state = hub.updater.start()
+            if state["state"] == "deferred" and hub.stop_server is not None:
+                # Windows cannot replace the running installation: close once the answer has gone out
+                timer = threading.Timer(0.5, hub.stop_server)
+                timer.daemon = True
+                timer.start()
+            return {"ok": state["state"] not in ("failed", "unavailable"), "update": state}
         if parts == ["api", "shutdown"]:             # a background server being replaced by a newer build
             if hub.on_shutdown is None:
                 raise ApiError(404, "Not found.")
@@ -1375,6 +1390,7 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
         close()
 
     httpd.server_close = close_workbench
+    hub.stop_server = lambda: threading.Thread(target=httpd.shutdown, daemon=True).start()
     return httpd, hub
 
 

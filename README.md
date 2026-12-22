@@ -83,7 +83,8 @@ See the [Windows guide](docs/windows.md) for updates and limitations.
 
 On macOS and Linux, the script installs [uv](https://docs.astral.sh/uv/) if it is missing, then Freehand with its own
 Python 3.12. With uv, use `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`.
-`freehand update` upgrades a uv installation there. To work on Freehand itself, see [Development](#development).
+`freehand update` upgrades a uv installation there; in the web interface, Settings > About > **Update Freehand**
+does the same and shows the output. To work on Freehand itself, see [Development](#development).
 
 ## Quick start
 

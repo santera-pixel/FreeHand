@@ -5986,7 +5986,7 @@ async function openSettings(tab = null, adding = null) {
   if (!SETTINGS_HEADS[tab]) tab = "defaults";
   let data = null, loadError = null;
   const settingsUrl = withCwd("/api/settings"), settingsLocation = locationBody();
-  let poll = 0;
+  let poll = 0, updateTimer = 0;
   // a question asked in place (a dialog cannot open over this one): what would be removed or replaced
   let confirming = null, notifyNote = "";
   window.freehandWorkbench?.resetModels(adding);
@@ -6295,6 +6295,35 @@ async function openSettings(tab = null, adding = null) {
         }
         pane.append(el("p", "lede", "The terminal has the same conversations: freehand -c continues the latest one "
           + "here, freehand --resume picks one."));
+        // the newest version of this fork, installed from the page: the update runs on the server beside it
+        const update = data.update || { state: "idle" };
+        const running = update.state === "running", deferred = update.state === "deferred";
+        const done = update.state === "done" || update.state === "failed";
+        const run = el("button", "btn update-run", running ? "Updating…" : deferred ? "Updating on exit…"
+          : done ? "Update again" : "Update Freehand");
+        run.type = "button";
+        run.disabled = running || deferred;
+        run.addEventListener("click", async () => {
+          run.disabled = true;
+          try {
+            const answer = await api("/api/update", { ...settingsLocation });
+            if (!alive()) return;
+            data = { ...data, update: answer.update };
+          } catch (err) {
+            if (alive()) toast(err.message);
+          }
+          draw();
+          pollUpdate();
+        });
+        const how = update.command ? `Installs the newest version of Freehand: ${update.command}`
+          : "Installs the newest version of this Freehand from github.com/santera-pixel/FreeHand.";
+        pane.append(el("h3", "", "Updates"));
+        const updateRow = card("Update Freehand", how, run);
+        updateRow.classList.add("update-card");
+        pane.append(updateRow);
+        if (update.message) pane.append(el("p", `note update-state ${update.state}`, update.message));
+        const printed = (update.output || []).slice(-6).join(String.fromCharCode(10));
+        if (printed) pane.append(el("pre", "update-log", printed));
       },
     };
 
@@ -6333,6 +6362,24 @@ async function openSettings(tab = null, adding = null) {
         if (tab === "skills") pane.prepend(more); else pane.append(more);
         window.freehandWorkbench.render(extra, more);
       }
+      pollUpdate();
+    };
+    // the update runs on the server: ask again while it does, and show what it printed as it prints it
+    const pollUpdate = () => {
+      clearTimeout(updateTimer);
+      updateTimer = 0;
+      if (!alive() || data?.update?.state !== "running") return;
+      updateTimer = setTimeout(async () => {
+        if (!alive()) return;
+        try {
+          const next = await api(settingsUrl);
+          if (!alive()) return;
+          data = next;
+          draw();
+          return;
+        } catch { /* the server may be closing for the update; the next draw ends the poll */ }
+        pollUpdate();
+      }, 900);
     };
     for (const [id, label] of TABS) {
       if (SETTINGS_GROUPS[id]) nav.append(el("h3", "settings-group", SETTINGS_GROUPS[id]));
@@ -6367,6 +6414,7 @@ async function openSettings(tab = null, adding = null) {
     void load();
   }, "wide settings");
   clearInterval(poll);
+  clearTimeout(updateTimer);
   if (data) view.notify = data.values.notify;
 }
 

@@ -1447,6 +1447,12 @@ dialog.settings .keys-button.recording { box-shadow: var(--ring); background: va
 
 /* about: who and which */
 .about-hero { display: flex; align-items: center; gap: 16px; padding: 4px 0 6px; }
+.update-log { margin: 10px 0 0; padding: 10px 12px; max-height: 10em; overflow: auto; border: 1px solid var(--hair);
+              border-radius: 10px; background: var(--codebg); color: var(--soft); font-size: 12px;
+              line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+dialog.settings .note.update-state { margin: 8px 0 0; color: var(--muted); }
+dialog.settings .note.update-state.failed { color: var(--red); }
+dialog.settings .note.update-state.done { color: var(--ok); }
 .about-hero img { width: 52px; height: 52px; border-radius: 12px; }
 .about-hero b { display: block; font-size: 15px; font-weight: 600; }
 .about-hero span { display: block; font-size: 13px; color: var(--muted); }
