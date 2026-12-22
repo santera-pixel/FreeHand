@@ -5,6 +5,7 @@ Standard library only, Python 3.9 (see agent.py). On POSIX every function here d
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import shutil
@@ -13,10 +14,12 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import uuid
 import weakref
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 try:
     import fcntl
@@ -439,3 +442,76 @@ def own_command() -> str:
     if getattr(sys, "frozen", False):
         return shlex.quote(sys.executable)
     return f"{shlex.quote(sys.executable)} -m freehand"
+
+
+# ---- helpers kept for add-ons written against older Freehand builds ------------------------------------------------ #
+def atomic_write_bytes(path: Path, data: bytes, *, private: bool = False, fsync: bool = False) -> bytes:
+    """Write *data* to *path* through a unique sibling temporary file, then replace it in one step."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700 if private else 0o777)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:6]}.tmp")
+    try:
+        if private:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+                f.flush()
+                if fsync:
+                    os.fsync(f.fileno())
+        else:
+            with open(tmp, "wb") as f:
+                f.write(data)
+                f.flush()
+                if fsync:
+                    os.fsync(f.fileno())
+        replace(tmp, path)
+        if private and not WINDOWS:
+            os.chmod(path, 0o600)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    return data
+
+
+def atomic_write_text(path: Path, text: str, *, private: bool = False, fsync: bool = False) -> bytes:
+    return atomic_write_bytes(path, text.encode("utf-8"), private=private, fsync=fsync)
+
+
+@contextlib.contextmanager
+def file_lock(path: Path, *, exclusive: bool = True, blocking: bool = True, dir_mode: int = 0o700) -> Iterator[None]:
+    """Cross-process advisory file lock (flock on POSIX, LockFileEx on Windows). Raises BlockingIOError when
+    *blocking* is False and the lock is held."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=dir_mode)
+    with open(path, "a+") as f:
+        lock(f, exclusive=exclusive, blocking=blocking)
+        try:
+            yield
+        finally:
+            try:
+                unlock(f)
+            except OSError:
+                pass
+
+
+def hidden_run_kwargs() -> dict[str, Any]:
+    """subprocess kwargs for a console program the windowed app starts: no console window flashes."""
+    return {"creationflags": _CREATE_NO_WINDOW} if WINDOWS else {}
+
+
+def popen_group_kwargs(*, hide_window: bool = True) -> dict[str, Any]:
+    """Popen kwargs placing a child in its own process group so Ctrl-C and tree termination are isolated."""
+    if not WINDOWS:
+        return {"start_new_session": True}
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP
+    if hide_window:
+        flags |= _CREATE_NO_WINDOW
+    return {"creationflags": flags}
+
+
+def detached_popen_kwargs() -> dict[str, Any]:
+    """Popen kwargs for a background daemon that outlives its parent without flashing a Windows console."""
+    if not WINDOWS:
+        return {"start_new_session": True}
+    return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS | _CREATE_NO_WINDOW}

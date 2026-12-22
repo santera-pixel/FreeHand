@@ -474,3 +474,55 @@ def test_windows_subprocesses_get_no_console_by_default(monkeypatch):
     subprocess.Popen(["git", "--version"])
     subprocess.Popen(["git", "--version"], creationflags=0x00000010)
     assert seen == [0x08000000, 0x00000010]
+
+
+# ---- helpers add-ons rely on --------------------------------------------------------------------------------------- #
+def test_legacy_popen_kwargs_hide_windows_consoles():
+    hidden = osutil.hidden_run_kwargs()
+    grouped = osutil.popen_group_kwargs()
+    detached = osutil.detached_popen_kwargs()
+    if sys.platform == "win32":
+        assert hidden["creationflags"] == subprocess.CREATE_NO_WINDOW
+        assert grouped["creationflags"] & subprocess.CREATE_NEW_PROCESS_GROUP
+        assert grouped["creationflags"] & subprocess.CREATE_NO_WINDOW
+        assert osutil.popen_group_kwargs(hide_window=False)["creationflags"] == subprocess.CREATE_NEW_PROCESS_GROUP
+        assert detached["creationflags"] & subprocess.DETACHED_PROCESS
+        assert detached["creationflags"] & subprocess.CREATE_NO_WINDOW
+    else:
+        assert hidden == {}
+        assert grouped == {"start_new_session": True}
+        assert detached == {"start_new_session": True}
+
+
+def test_atomic_write_text_replaces_a_file_and_cleans_up(tmp_path):
+    target = tmp_path / "nested" / "state.json"
+    osutil.atomic_write_text(target, "first")
+    osutil.atomic_write_text(target, "second ✓")
+    assert target.read_text(encoding="utf-8") == "second ✓"
+    assert [p.name for p in target.parent.iterdir()] == ["state.json"]
+    if sys.platform != "win32":
+        assert osutil.atomic_write_text(tmp_path / "private.txt", "x", private=True)
+        assert (tmp_path / "private.txt").stat().st_mode & 0o777 == 0o600
+
+
+def test_file_lock_blocks_another_holder_when_non_blocking(tmp_path):
+    path = tmp_path / "locks" / "a.lock"
+    path.parent.mkdir()
+    order = []
+    with osutil.file_lock(path):
+        import threading as _threading
+
+        def other():
+            try:
+                with osutil.file_lock(path, blocking=False):
+                    order.append("acquired")
+            except BlockingIOError:
+                order.append("blocked")
+
+        t = _threading.Thread(target=other)
+        t.start()
+        t.join(10)
+        assert order == ["blocked"]
+    with osutil.file_lock(path, blocking=False):
+        order.append("released")
+    assert order == ["blocked", "released"]
