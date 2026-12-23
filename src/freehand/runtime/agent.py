@@ -188,9 +188,11 @@ def base_model(model: Any) -> str:
             return low[i:]
     return max((k for k in PRICING if low.endswith("-" + k)), key=len, default=slug)
 
-AUTO_EFFORT = "auto"                    # the agent-aware level: starts at the base (low), raised from bash
+AUTO_EFFORT = "auto"                    # agent-aware: starts at the base (medium by default), raised by the agent and the harness
 EFFORT_LEVELS = ("none", "low", "medium", "high", "xhigh", "max")
 EFFORT_REQUEST = "effort.request"       # written by `freehand effort LEVEL`, read before the next call
+AUTO_FLOOR = "medium"                   # auto never starts below this; `effort_auto_floor` in the config lowers it
+OPENING_MIN_CHARS = 200                 # a user message this long (or laid out in three lines) opens one level up
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "model": "gpt-6-astra",
@@ -210,7 +212,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_parallel_bash_calls": 8,
     "keep_reasoning_items": True,
     "effort_auto_base": None,
+    "effort_auto_floor": None,
     "effort_auto_levels": None,
+    "effort_opening_raise": True,
     "compaction": dict(_compaction.DEFAULTS),
     "workdir": "/app",
     "bash_timeout_s": 120,
@@ -244,9 +248,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
         "reasoning_effort": "low | medium | high | ... | auto: reasoning effort of every model call; auto is agent-aware "
-                            "— every call starts at low and the agent raises it with `freehand effort LEVEL`",
-        "effort_auto_base": "auto only: the level every call starts at (set when auto is picked; default low)",
+                            "— every call starts at the auto base and the agent raises it with `freehand effort LEVEL`",
+        "effort_auto_base": "auto only: the level every call starts at (set when auto is picked; never below the floor)",
+        "effort_auto_floor": "auto only: the lowest level auto uses; default medium (`low` restores the old floor)",
         "effort_auto_levels": "auto only: the levels the model takes, in order, so failing commands can raise it",
+        "effort_opening_raise": "auto only: the first call of a substantial user request starts one level above the base",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",
         "progress_updates": "progress instructions and bounded silence reminders; interactive sessions default to true",
@@ -389,28 +395,55 @@ def effort_command() -> str:
         return "freehand effort"
 
 
+def effort_floor(cfg: dict[str, Any]) -> str:
+    """The lowest level agent-aware effort may use: `effort_auto_floor` when the session sets a valid one, else
+    `medium`. `low` in the config restores the old floor."""
+    floor = str(cfg.get("effort_auto_floor") or AUTO_FLOOR)
+    return floor if floor in EFFORT_LEVELS and floor != "none" else AUTO_FLOOR
+
+
 def effort_base(cfg: dict[str, Any]) -> str:
-    """The level agent-aware calls start at: `effort_auto_base` when the session has one, else `low`."""
-    base = str(cfg.get("effort_auto_base") or "low")
-    return base if base in EFFORT_LEVELS and base != "none" else "low"
+    """The level agent-aware calls start at: `effort_auto_base` when the session has one at or above the auto floor
+    (`effort_auto_floor`, default `medium`), else the lowest level the model takes at or above the floor, else its
+    highest level. A session that stored the old `low` base is lifted to the floor."""
+    floor = effort_floor(cfg)
+    at = EFFORT_LEVELS.index(floor)
+    stored = str(cfg.get("effort_auto_base") or "")
+    if stored in EFFORT_LEVELS and stored != "none" and EFFORT_LEVELS.index(stored) >= at:
+        return stored
+    levels = [e for e in EFFORT_LEVELS if e in (cfg.get("effort_auto_levels") or ()) and e != "none"]
+    above = [e for e in levels if EFFORT_LEVELS.index(e) >= at]
+    if above:
+        return above[0]
+    return levels[-1] if levels else floor
 
 
-def effort_note(base: str = "low") -> str:
+def substantial_request(text: str) -> bool:
+    """A user message that asks for work rather than nudges: long enough, or laid out over several lines. The first
+    call after one starts a rung above the base, so the planning call is never made at the floor."""
+    text = str(text or "").strip()
+    return len(text) >= OPENING_MIN_CHARS or text.count("\n") >= 2
+
+
+def effort_note(base: str = "medium") -> str:
     cmd = effort_command()
     return ("Reasoning effort is agent-aware: every call starts at `" + base + "` and the status line shows "
-            "`effort auto (<level>)`. When the work needs more thinking - designing, root-cause analysis, a failure "
-            "that resisted a sensible fix - raise it for the rest of this user request with `" + cmd + " LEVEL` "
-            "(e.g. `" + cmd + " high`); stay at `" + base + "` for routine edits, searches, docs and simple "
-            "commands. `" + cmd + " auto` returns to `" + base + "`.")
+            "`effort auto (<level>)`. Raise it before the thinking with `" + cmd + " high` when: a request needs a "
+            "plan (back to `" + cmd + " auto` when the plan is set), a test or build fails after a change that "
+            "should have worked (back to auto once the fix is verified), or you are about to design something "
+            "(fallbacks, ordering, lifetimes, locking). Routine edits, searches, docs and simple commands stay at `"
+            + base + "`. The harness raises the level by itself after a failed command. `" + cmd + " auto` returns "
+            "to `" + base + "`; `" + cmd + " low` (when offered) drops below it for this request.")
 
 
-def effort_reminder(base: str = "low") -> str:
+def effort_reminder(base: str = "medium") -> str:
     """The short tail note sent with each user request in auto mode, so the lever is in front of the model all the
     time and is not lost to compaction."""
     cmd = effort_command()
-    return ("[harness] effort auto (" + base + "): raise with `" + cmd + " LEVEL` (e.g. `" + cmd + " high`) for "
-            "design, root-cause analysis or a failure that resisted a fix; `" + cmd + " auto` returns to " + base
-            + ". The status line shows the effort used.")
+    return ("[harness] effort auto (" + base + "): before planning a multi-item request, diagnosing a failure "
+            "after a change that should have worked, or designing (fallbacks, ordering, lifetimes, locking) run `"
+            + cmd + " high` first; `" + cmd + " auto` returns to " + base + ". Routine edits, searches and builds "
+            "stay at " + base + ".")
 
 
 def effort_prompt() -> str:
@@ -419,14 +452,22 @@ def effort_prompt() -> str:
     so it survives compaction."""
     cmd = effort_command()
     return (chr(10) * 2 + "## Reasoning effort" + chr(10) +
-            "A status line that says `effort auto (<level>)` means your reasoning effort is agent-aware: every call "
-            "starts at the session's base level and you decide when the work deserves more. Raise it for the rest "
-            "of the current user request with `" + cmd + " LEVEL` (e.g. `" + cmd + " high`). Raise to a high level "
-            "for design decisions and planning, root-cause analysis of a confusing failure, or when a fix that "
-            "should have worked did not; stay at the base level for routine edits, searches, documentation and "
-            "simple commands. `" + cmd + " auto` returns to the base level. The harness also raises the level by "
-            "itself when commands keep failing. No `effort` fragment in the status line means the level is fixed "
-            "for the session and those requests do not apply.")
+            "A status line that ends with `effort auto (<level>)` means the harness picks your reasoning effort and "
+            "you can raise it; no `effort` fragment means the level is fixed for the session and the rules below do "
+            "not apply. Raise it for the rest of the current user request with `" + cmd + " high` (or another level "
+            "offered level, lower ones included) before the thinking starts, every time one of these happens:" + chr(10) +
+            "- A request needs a plan (several items, several files, unclear scope): raise before you map the work, "
+            "and run `" + cmd + " auto` once the plan is set." + chr(10) +
+            "- A test, build or check fails after a change that should have worked, or a failure does not make "
+            "sense: raise before the next hypothesis, and run `" + cmd + " auto` once the fix is verified." + chr(10) +
+            "- You are about to design something (fallbacks, ordering, lifetimes, locking, data flow), even from a "
+            "one-line plan item: raise for that step." + chr(10) +
+            "Routine edits, searches, documentation, builds and re-runs stay at the base level. The harness also "
+            "raises the level by itself after a failed command, and drops it again after a clean one. `" + cmd +
+            " auto` returns to the base level. Any offered level can be asked for: a lower one holds for the rest "
+            "of the user request, for a routine stretch after a hard one. If you are unsure whether a step "
+            "qualifies, raise: one raised call "
+            "costs less than a wrong design.")
 
 
 def image_part(data: bytes) -> dict[str, Any] | None:
@@ -800,7 +841,9 @@ class Agent:
         self.edited_pending: bool = False   # an edited transcript has not yet been accepted by the API
         self.request_effort: str | None = None  # the level of the next call in auto mode (shown in the status line)
         self.auto_effort: str | None = None     # the level the agent raised to for this user request (None = base)
-        self.effort_source: str | None = None   # why the next call has its level: base, requested or safety
+        self.effort_source: str | None = None   # why the next call has its level: base, request, opening or safety
+        self._request_calls = 0                 # model calls resolved since the last user message
+        self._opening_effort = False            # the user message that started this request asked for real work
         self.context_est: int | None = None # the estimated context after an edit, until a request reports usage
         self.notes: list[str] = []          # harness notes queued for the next turn
         self.state_loaded = False           # start() has read the session's transcript and metadata
@@ -1993,12 +2036,14 @@ class Agent:
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
     def resolve_effort(self) -> str | None:
         """The effort for the next model call when `reasoning_effort` is `auto`: the level asked for with
-        `freehand effort LEVEL` (sticky for the rest of this user request), else the starting level, raised a rung
-        after repeated failing bash commands. None when the session has a fixed level; providers then send it."""
+        `freehand effort LEVEL` (any offered level, sticky for the rest of this user request; `auto` returns to the base), else the starting
+        level, raised for the first call of a substantial user request and after a failing bash command. None when
+        the session has a fixed level; providers then send it."""
         if str(self.cfg.get("reasoning_effort") or "") != AUTO_EFFORT:
             self.request_effort = None
             self.effort_source = None
             return None
+        base = effort_base(self.cfg)
         asked = ""
         path = self.h / EFFORT_REQUEST
         try:
@@ -2010,12 +2055,15 @@ class Agent:
             self.auto_effort = None
         elif asked in EFFORT_LEVELS:
             self.auto_effort = asked
-        base = effort_base(self.cfg)
-        if self.auto_effort is not None:
+        if self.auto_effort in EFFORT_LEVELS:
             level, source = self.auto_effort, "request"
         else:
             level = self._safety_effort(base, base)
             source = "base" if level == base else "safety"
+            opening = self._opening_level(base) if not self._request_calls else None
+            if opening and EFFORT_LEVELS.index(opening) > EFFORT_LEVELS.index(level):
+                level, source = opening, "opening"
+        self._request_calls += 1
         self.request_effort = level
         self.effort_source = source
         return level
@@ -2049,26 +2097,41 @@ class Agent:
         self.meta["bash_fail_streak"] = streak + 1 if failed else 0
 
     def reset_effort_signals(self) -> None:
-        """A new user message starts the safety signals over."""
+        """A new user message starts the safety signals and the call counter over."""
         self.meta["bash_fail_streak"] = 0
         self.meta["bash_failed_cmds"] = {}
         self._turn_bash_ran = False
         self._turn_bash_failed = False
+        self._request_calls = 0
+        self._opening_effort = False
+
+    def _levels_above(self, base: str) -> list[str]:
+        """The levels the model takes strictly above *base*, never above `high`: what the harness may raise to."""
+        levels = self.cfg.get("effort_auto_levels") or EFFORT_LEVELS
+        ordered = [e for e in EFFORT_LEVELS if e in levels and e != "none"]
+        upper = max(EFFORT_LEVELS.index(base), EFFORT_LEVELS.index("high"))
+        return [e for e in ordered if EFFORT_LEVELS.index(base) < EFFORT_LEVELS.index(e) <= upper]
+
+    def _opening_level(self, base: str) -> str | None:
+        """One level above the base for the first call of a new, substantial user request, so its planning call is
+        never made at the floor. None for a short nudge, a later call, or `effort_opening_raise: false`."""
+        if not self._opening_effort or self.cfg.get("effort_opening_raise") is False:
+            return None
+        up = self._levels_above(base)
+        return up[0] if up else None
 
     def _safety_effort(self, base: str, level: str) -> str:
-        """Real difficulty raises the effort on its own: two failed turns in a row, or the same command failing
-        twice, take the next level the model offers; four failed turns in a row, or the same command failing three
-        times, the one after. Never above `high` (an explicit `freehand effort max` still does). One-off slips do
-        not count: a clean turn resets the streak and a command that succeeds clears its count."""
+        """Real difficulty raises the effort on its own: a failed bash turn puts the next call one level above the
+        base (`high` when the base is `medium`); a second failed turn in a row, or the same command failing twice,
+        raises it to `high`. Never above `high` (an explicit `freehand effort max` still does). One-off slips clear
+        themselves: a clean bash turn resets the streak and a command that succeeds clears its count."""
         streak = int(self.meta.get("bash_fail_streak") or 0)
         counts = self.meta.get("bash_failed_cmds")
         repeats = max((int(v) for v in counts.values()), default=0) if isinstance(counts, dict) and counts else 0
-        rungs = max(streak // 2, repeats - 1)
+        rungs = max(streak, repeats - 1)
         if rungs < 1:
             return level
-        ordered = [e for e in EFFORT_LEVELS if e in (self.cfg.get("effort_auto_levels") or [])]
-        upper = max(EFFORT_LEVELS.index(base), EFFORT_LEVELS.index("high"))
-        up = [e for e in ordered if EFFORT_LEVELS.index(base) < EFFORT_LEVELS.index(e) <= upper]
+        up = self._levels_above(base)
         return up[min(rungs - 1, len(up) - 1)] if up else level
 
     def effort_status(self) -> str:
@@ -2077,7 +2140,8 @@ class Agent:
         if str(self.cfg.get("reasoning_effort") or "") != AUTO_EFFORT:
             return ""
         level = self.request_effort or effort_base(self.cfg)
-        why = {"request": ", requested", "safety": ", after failures"}.get(getattr(self, "effort_source", None), "")
+        why = {"request": ", requested", "safety": ", after failures", "opening": ", new request"}.get(
+            getattr(self, "effort_source", None), "")
         return f" | effort auto ({level}{why})"
 
     def effort_label(self) -> str | None:
@@ -2182,6 +2246,13 @@ class Agent:
                 self._check_cancel()
                 self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
                 self.flush_notes()
+                # A new user message starts the effort signals over, the same as one queued while a turn was running.
+                self.auto_effort = None
+                self.reset_effort_signals()
+                self._opening_effort = substantial_request(text)
+                if (str(self.cfg.get("reasoning_effort") or "") == AUTO_EFFORT
+                        and self.meta.get("effort_mode_noted") == AUTO_EFFORT):
+                    self.notes.append(effort_reminder(effort_base(self.cfg)))
                 self.items.append(self.provider.user([{"type": "input_text", "text": text}, *(images or [])]))
                 self.journal("user", text=text, images=len(images or []))
                 self.meta["status"] = "running"
@@ -2242,6 +2313,7 @@ class Agent:
             if pending:
                 self.auto_effort = None      # a new user message starts again at the agent-aware base level
                 self.reset_effort_signals()
+                self._opening_effort = any(substantial_request(text) for text, _ in pending)
                 if (str(self.cfg.get("reasoning_effort") or "") == AUTO_EFFORT
                         and self.meta.get("effort_mode_noted") == AUTO_EFFORT):
                     self.notes.append(effort_reminder(effort_base(self.cfg)))

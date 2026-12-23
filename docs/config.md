@@ -31,8 +31,10 @@ replaced by defaults and never written over.
 | `provider` | `openai-responses`, `anthropic`, `openai-chat` | `openai-responses` | the API of new sessions; `--provider` overrides it for one |
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
 | `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max`, `auto` | `high` | written by `/effort`; `--effort` overrides it. `auto` is agent-aware effort (see [Reasoning effort](#reasoning-effort)) |
-| `effort_auto_base` | a level the model takes | the lowest offered level | `auto` sessions start here and `freehand effort auto` returns here |
+| `effort_auto_base` | a level the model takes | the lowest offered level at or above the floor | `auto` sessions start here and `freehand effort auto` returns here; a stored value below the floor is lifted to it |
+| `effort_auto_floor` | a level the model takes | `medium` | the lowest level `auto` uses; `low` restores the old low floor |
 | `effort_auto_levels` | a list of levels | written by FreeHand | the levels the session accepts; set when the session is created or its effort picker changes |
+| `effort_opening_raise` | `true`, `false` | `true` | the first call after a substantial user message starts one level above the base |
 | `effort_prompt` | `true`, `false` | `true` | `false` leaves the static `## Reasoning effort` prompt section out |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
 | `api_base` | a URL | the provider's own | final API URL (no redirects); OpenAI URLs include `/v1` |
@@ -205,15 +207,25 @@ level explicitly. Provider-specific field names still differ. Models with only a
 have a numeric or named effort control. For Chat Completions, `request_extra` remains an explicit wire override.
 
 The effort pickers offer `auto` as well. In `auto` mode the effort is agent-aware: each call starts at the
-session's base level (`effort_auto_base`, by default the lowest level the model offers) and the agent can raise it
-for the rest of the current user request with `freehand effort LEVEL` (for example `freehand effort high`), which
-writes `effort.request` in the session directory; `freehand effort auto` returns to the base level. The runtime reads
-the request before its next call and deletes the file. Without a request, the harness raises the effort itself after
-repeated failing commands (two failed turns in a row or the same command failing twice moves up one offered level,
-more moves further, never above `high`) and a clean turn brings it back. The status line the harness adds after each
-turn carries the effort that call used: `effort auto (low)`, `effort auto (medium, after failures)` or
-`effort auto (high, requested)`. A fixed level has no `effort` part in the status line and `freehand effort` exits 1
-in such a session. `freehand effort` with no level prints the mode (and any pending request).
+session's base level (`effort_auto_base`: the lowest level the model offers at or above the auto floor, `medium` by
+default, which `effort_auto_floor` can lower to `low`) and the agent can raise it for the rest of the current user
+request with `freehand effort LEVEL` (for example `freehand effort high`), which writes `effort.request` in the
+session directory; `freehand effort auto` returns to the base level. Any offered level is accepted, lower ones included: a level
+below the base (for example `freehand effort low` for a routine stretch after a hard step) holds for the rest of
+the current user request, `freehand effort auto` returns to the base, and the agent decides what the work is
+worth. The runtime reads the request before its next call
+and deletes the file. Without a request the harness raises the effort itself: the first call after a substantial
+user message (200 characters or three lines, `effort_opening_raise`) starts one level above the base so the planning
+call is never made at the floor, a failed bash turn puts the next call one level above the base (`high` from the
+`medium` floor), and a second failed turn in a row or the same command failing twice keeps it at `high`; a clean
+bash turn brings it back to the base, never above `high`. The status line the harness adds after each turn carries
+the effort that call used: `effort auto (medium)`, `effort auto (high, new request)`,
+`effort auto (high, after failures)`, `effort auto (high, requested)` or `effort auto (low, requested)`. A fixed level has no `effort` part in the
+status line and `freehand effort` exits 1 in such a session. `freehand effort` with no level prints the mode (and any
+pending request). The static `## Reasoning effort` prompt section and the reminder sent with each user message name
+the triggers — planning a multi-item request, diagnosing a failure after a change that should have worked, and
+designing a piece (fallbacks, ordering, lifetimes, locking) — each followed by `freehand effort auto` when the step
+is done.
 
 ### Progress updates
 

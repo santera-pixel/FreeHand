@@ -740,7 +740,7 @@ def _effort(agent: Any) -> Any:
     """The effort this request sends: the agent-aware level resolved for this call, else the configured level.
     `auto` itself never reaches a provider."""
     eff = getattr(agent, "request_effort", None) or agent.cfg.get("reasoning_effort")
-    return "low" if eff == "auto" else eff
+    return "medium" if eff == "auto" else eff
 
 
 def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:

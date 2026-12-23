@@ -1017,13 +1017,16 @@ def cmd_effort(args: argparse.Namespace) -> int:
         print(f"freehand effort: this session's reasoning effort is {mode or 'unset'}, not auto; pick Auto in the "
               "effort selector to let the agent raise it.", file=sys.stderr)
         return 1
-    offered = session.effort_offered(cfg)
+    base = runtime.effort_base(cfg)
+    offered = [e for e in session.effort_offered(cfg)
+               if e == session.AUTO_EFFORT or e in runtime.EFFORT_LEVELS]
     if level != session.AUTO_EFFORT and level not in offered:
-        print(f"freehand effort: {level!r} is not a reasoning effort this session takes; use "
+        print(f"freehand effort: {level!r} is not a reasoning effort this session offers; use "
               f"{', '.join(offered)}.", file=sys.stderr)
         return 2
     request.write_text(level, encoding="utf-8")
-    print(f"reasoning effort: {level} for the next calls" + (" (back to low)" if level == session.AUTO_EFFORT else ""))
+    print(f"reasoning effort: {level} for the next calls" +
+          (f" (back to {base})" if level == session.AUTO_EFFORT else ""))
     return 0
 
 

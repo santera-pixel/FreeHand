@@ -18,15 +18,17 @@ What this fork adds to upstream:
    `winpty.py`, `runtime/pylaunch.py`, `install.ps1`); the fork's older, incompatible Windows layer was dropped in
    that rebase and only what upstream lacks stays here (for example `osutil.path_including` and `osutil.own_command`).
 3. **`freehand see`.** A session can attach an image to the next turn from bash (`freehand see path.png`).
-4. **Agent-aware reasoning effort.** A session whose reasoning effort is `auto` starts at the lowest level the model
-   takes. The agent raises its own effort with `freehand effort LEVEL` for design, root-cause analysis or a fix
-   that should have worked, and `freehand effort auto` returns to the starting level. The harness raises the
-   level by itself after repeated failing commands. The status line after every turn shows what the call used:
-   `effort auto (medium, after failures)`. The companion add-on
+4. **Agent-aware reasoning effort.** A session whose reasoning effort is `auto` starts at the auto floor (`medium` by
+   default; `low` only when `effort_auto_floor` asks for it). The first call after a substantial user message opens
+   one level above the base, and a failed command raises the next call on its own (`high` from the `medium` floor)
+   until a clean one brings it back. The agent decides what the rest of the request is worth: `freehand effort
+   high` for design, root-cause analysis or a fix that should have worked, `freehand effort low` for a routine
+   stretch below the base, `freehand effort auto` back to the base. The status line after every turn shows what
+   the call used: `effort auto (high, after failures)`. The companion add-on
    [agent-effort-freehand-addon](https://github.com/santera-pixel/agent-effort-freehand-addon) adds `fh-effort`
-   (status, raise, report, doctor) and a runnable demo. The settings are in [Configuration](config.md).
+   (status, raise, drop, report, doctor) and a runnable demo. The settings are in [Configuration](config.md).
 
-   ![Agent-aware effort: a scripted session starts at low, the harness raises it to medium after failed checks, the model raises it to high, then returns to low](fork/agent-effort.png)
+   ![Agent-aware effort: a scripted session starts at medium, the first call after a multi-line request opens at high, a failed check keeps the next call at high, the model asks for high, fixes the bug, asks for low for the routine re-check and returns to auto](fork/agent-effort.png)
 
 The panels and subsystems that used to live in this tree (Memory, Senses, teamd, dons studio, Command Code meter,
 Computer Use) are add-ons now; each lives in its own repository and is installed with `freehand addons install`.

@@ -240,7 +240,8 @@ def write_settings(data: dict[str, Any]) -> None:
     _atomic_write_json(settings_path(), data)
 
 
-AUTO_EFFORT = "auto"          # the agent-aware level: starts at "low", raised from bash for the next calls
+AUTO_EFFORT = "auto"          # agent-aware level: starts at the auto base (medium), raised by the agent and the harness
+AUTO_BASE_FLOOR = "medium"    # agent-aware effort starts at the lowest level the model takes at or above this
 CONNECTION_SETTINGS = ("provider", "gateway", "reasoning_effort", *PROVIDER_SETTINGS)
 
 
@@ -262,27 +263,34 @@ def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]
 
 
 def offered_base(offered: list[str]) -> str | None:
-    """The level agent-aware calls start at: the lowest level the model takes (`none` is thinking off, not a level)."""
-    return next((e for e in offered if e in modelmetadata.LEVELS and e != "none"), None)
+    """The level agent-aware calls start at: the lowest level the model takes at or above the auto floor (`medium`;
+    `none` is thinking off, not a level), else the lowest level it takes (a model that only offers `low` still
+    gets `auto`). The runtime lifts a base stored below the floor too."""
+    levels = sorted((e for e in offered if e in modelmetadata.LEVELS and e != "none"), key=modelmetadata.LEVELS.index)
+    if not levels:
+        return None
+    at = modelmetadata.LEVELS.index(AUTO_BASE_FLOOR)
+    above = [e for e in levels if modelmetadata.LEVELS.index(e) >= at]
+    return above[0] if above else levels[0]
 
 
 def auto_options(offered: list[str]) -> dict[str, Any]:
-    """The session settings that make `auto` work for a model: its starting level and the levels it takes, in order
-    (the runtime steps up from them after failing commands)."""
+    """The session settings that make `auto` work for a model: its starting level (at or above the auto floor) and
+    the levels it takes, in order (the runtime raises from them on failure)."""
     base = offered_base(offered)
     return {"effort_auto_base": base, "effort_auto_levels": list(offered)} if base else {}
 
 
 def effort_offered(config: dict[str, Any], model: str | None = None) -> list[str]:
     """What the effort picker offers: the levels the model takes, plus the agent-aware `auto` when it can reason at
-    all (it starts at the lowest level offered)."""
+    all (it starts at the lowest level offered at or above the auto floor)."""
     offered = model_efforts(config, model)
     return [*offered, AUTO_EFFORT] if offered_base(offered) and AUTO_EFFORT not in offered else offered
 
 
 def fit_effort(effort: Any, efforts: list[str]) -> Any:
     """The offered level nearest to *effort*, a higher one on a tie; thinking is never turned off in its place.
-    The agent-aware level `auto` stays when the model offers `low`, the level it starts at."""
+    The agent-aware level `auto` stays when the model offers any reasoning level."""
     if effort == AUTO_EFFORT:
         if not efforts or offered_base(efforts):
             return effort
